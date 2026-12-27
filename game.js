@@ -1345,6 +1345,17 @@
       });
     }
 
+    // Landing pad underside/edge colliders (below the top landing surface)
+    for (const pad of scene.landingPads) {
+      colliders.push({
+        x: pad.x + 2,
+        y: pad.y + 6,
+        w: Math.max(8, pad.w - 4),
+        h: Math.max(6, pad.h - 6),
+        label: pad.label || "PAD"
+      });
+    }
+
     // Rescue base hangar walls (below the safe rooftop landing deck)
     const base = scene.rescueBase;
     colliders.push({
@@ -1357,13 +1368,22 @@
     return colliders;
   }
 
+  function getHelicopterHitbox(heli) {
+    return {
+      x: heli.x - 24,
+      y: heli.y - 14,
+      w: 48,
+      h: 14 + PHYSICS.SKID_OFFSET - 2
+    };
+  }
+
   function resolveObstacleCollisions(scene) {
     const heli = scene.helicopter;
-    const hbHalfW = 24;
-    const hbTop = heli.y - 14;
-    const hbBottom = heli.y + PHYSICS.SKID_OFFSET - 2;
-    const hbLeft = heli.x - hbHalfW;
-    const hbRight = heli.x + hbHalfW;
+    const hb = getHelicopterHitbox(heli);
+    const hbLeft = hb.x;
+    const hbRight = hb.x + hb.w;
+    const hbTop = hb.y;
+    const hbBottom = hb.y + hb.h;
 
     for (const box of getObstacleColliders(scene)) {
       const overlapLeft = hbRight - box.x;
@@ -1378,19 +1398,61 @@
         if (minX < minY) {
           if (overlapLeft < overlapRight) {
             heli.x -= overlapLeft;
-            triggerHullHit(scene, "HULL IMPACT!", -110, Math.min(heli.vy, -30));
+            heli.vx = -110;
+            heli.vy = Math.min(heli.vy, -30);
+            triggerHullHit(scene, "HULL IMPACT!", -110, heli.vy);
           } else {
             heli.x += overlapRight;
-            triggerHullHit(scene, "HULL IMPACT!", 110, Math.min(heli.vy, -30));
+            heli.vx = 110;
+            heli.vy = Math.min(heli.vy, -30);
+            triggerHullHit(scene, "HULL IMPACT!", 110, heli.vy);
           }
         } else {
           if (overlapTop < overlapBottom) {
             heli.y -= overlapTop;
+            heli.vy = -90;
             triggerHullHit(scene, "ROTOR / SKID IMPACT!", heli.vx * 0.5, -90);
           } else {
             heli.y += overlapBottom;
+            heli.vy = 80;
             triggerHullHit(scene, "ROTOR IMPACT!", heli.vx * 0.5, 80);
           }
+        }
+        return;
+      }
+    }
+  }
+
+  function checkTouchdown(scene, prevBottom) {
+    const heli = scene.helicopter;
+    const newBottom = heli.y + PHYSICS.SKID_OFFSET;
+    if (heli.vy < 0) {
+      return;
+    }
+
+    const surfaces = getLandingSurfaces(scene);
+    for (const surface of surfaces) {
+      const margin = surface.type === "ground" ? 0 : 8;
+      const withinX = heli.x >= surface.x + margin && heli.x <= surface.x + surface.w - margin;
+      if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
+        const touchdownSpeed = Math.round(heli.vy);
+        const tiltOk = Math.abs(heli.angle) <= PHYSICS.SAFE_LANDING_TILT;
+        const speedOk = touchdownSpeed <= PHYSICS.SAFE_LANDING_SPEED;
+
+        heli.y = surface.y - PHYSICS.SKID_OFFSET;
+        heli.lastLandingSpeed = touchdownSpeed;
+
+        if (!speedOk || !tiltOk) {
+          const reason = !speedOk ? `HARD LANDING (${touchdownSpeed} px/s)!` : "UNLEVEL LANDING!";
+          // Always bounce off terrain/pad even if invulnerable so helicopter never clips underground
+          heli.vy = -85;
+          heli.vx *= 0.45;
+          triggerHullHit(scene, reason, heli.vx, -85);
+        } else {
+          heli.vy = 0;
+          heli.vx = 0;
+          heli.landed = true;
+          heli.landedSurface = surface.type;
         }
         return;
       }
@@ -1485,37 +1547,19 @@
       heli.vy = Math.max(0, heli.vy);
     }
 
-    // Landing surface check (Rescue Base deck, Landing Pads, Ground)
-    const newBottom = heli.y + PHYSICS.SKID_OFFSET;
-    if (heli.vy >= 0) {
-      const surfaces = getLandingSurfaces(scene);
-      for (const surface of surfaces) {
-        const withinX = heli.x >= surface.x + 8 && heli.x <= surface.x + surface.w - 8;
-        if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
-          const touchdownSpeed = Math.round(heli.vy);
-          const tiltOk = Math.abs(heli.angle) <= PHYSICS.SAFE_LANDING_TILT;
-          const speedOk = touchdownSpeed <= PHYSICS.SAFE_LANDING_SPEED;
-
-          heli.y = surface.y - PHYSICS.SKID_OFFSET;
-          heli.lastLandingSpeed = touchdownSpeed;
-
-          if (!speedOk || !tiltOk) {
-            const reason = !speedOk ? `HARD LANDING (${touchdownSpeed} px/s)!` : "UNLEVEL LANDING!";
-            triggerHullHit(scene, reason, heli.vx * 0.4, -85);
-          } else {
-            heli.vy = 0;
-            heli.vx = 0;
-            heli.landed = true;
-            heli.landedSurface = surface.type;
-          }
-          break;
-        }
-      }
-    }
+    // Touchdown & landing speed check on terrain, pads, and rescue base
+    checkTouchdown(scene, prevBottom);
 
     // Check obstacle & base-wall collisions while airborne
     if (!heli.landed && stateManager.is(GameState.PLAYING)) {
       resolveObstacleCollisions(scene);
+    }
+
+    // Final terrain floor clamp so collision push-out never forces helicopter below ground
+    const maxHeliY = scene.theme.groundY - PHYSICS.SKID_OFFSET;
+    if (heli.y > maxHeliY) {
+      heli.y = maxHeliY;
+      heli.vy = Math.min(0, heli.vy);
     }
   }
 
@@ -1816,9 +1860,39 @@
     ctx.restore();
   }
 
+  function drawCollisionDebug(scene) {
+    ctx.save();
+    ctx.lineWidth = 1.5;
+
+    // Helicopter hitbox
+    const hb = getHelicopterHitbox(scene.helicopter);
+    ctx.strokeStyle = "#22c55e";
+    ctx.strokeRect(hb.x, hb.y, hb.w, hb.h);
+
+    // Obstacle / pad-body / base-wall colliders
+    ctx.strokeStyle = "#ef4444";
+    for (const box of getObstacleColliders(scene)) {
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+    }
+
+    // Landing surfaces
+    ctx.strokeStyle = "#38bdf8";
+    for (const surf of getLandingSurfaces(scene)) {
+      ctx.beginPath();
+      ctx.moveTo(surf.x, surf.y);
+      ctx.lineTo(surf.x + surf.w, surf.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawDebugOverlay() {
     if (!debugConfig.showOverlay) {
       return;
+    }
+
+    if (stateManager.is(GameState.PLAYING) && levelManager.scene) {
+      drawCollisionDebug(levelManager.scene);
     }
 
     const boxX = 16;
