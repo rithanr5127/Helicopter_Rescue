@@ -75,6 +75,8 @@
   const progression = {
     unlockedLevel: 1,
     badges: [],
+    liveries: ["Standard"],
+    activeLivery: "Standard",
 
     load() {
       try {
@@ -89,6 +91,13 @@
         if (Array.isArray(parsed.badges)) {
           this.badges = parsed.badges.filter((b) => typeof b === "string");
         }
+        if (Array.isArray(parsed.liveries)) {
+          const valid = parsed.liveries.filter((l) => typeof l === "string");
+          this.liveries = valid.includes("Standard") ? valid : ["Standard", ...valid];
+        }
+        if (typeof parsed.activeLivery === "string" && this.liveries.includes(parsed.activeLivery)) {
+          this.activeLivery = parsed.activeLivery;
+        }
       } catch (_err) {
         // Ignore storage errors in restricted environments
       }
@@ -100,7 +109,9 @@
           STORAGE_KEY,
           JSON.stringify({
             unlockedLevel: this.unlockedLevel,
-            badges: this.badges
+            badges: this.badges,
+            liveries: this.liveries,
+            activeLivery: this.activeLivery
           })
         );
       } catch (_err) {
@@ -125,6 +136,11 @@
         this.badges.push(reward.badge);
         granted.push(`${reward.badge} Badge`);
       }
+      if (reward.livery && !this.liveries.includes(reward.livery)) {
+        this.liveries.push(reward.livery);
+        this.activeLivery = reward.livery;
+        granted.push(`${reward.livery} Livery`);
+      }
       if (granted.length > 0) {
         this.save();
       }
@@ -134,6 +150,8 @@
     reset() {
       this.unlockedLevel = 1;
       this.badges = [];
+      this.liveries = ["Standard"];
+      this.activeLivery = "Standard";
       this.save();
     }
   };
@@ -217,12 +235,16 @@
     {
       id: 2,
       name: "Level 2: Official Challenge",
-      subtitle: "Dusk skyline • Tower & rooftop pads • 3 survivors",
-      objectiveText: "Extract 3 survivors from elevated rooftop pads and return to Rescue Base.",
+      subtitle: "Shifting stage & lift pad • 90s countdown • Max landing: 40 px/s",
+      objectiveText: "Extract 3 survivors to Rescue Base within 90 s (all landings <=40 px/s).",
+      timeLimit: 90,
       parTime: 65,
-      safeLandingSpeed: 65,
-      hardLandingFatal: false,
-      reward: null,
+      safeLandingSpeed: 40,
+      hardLandingFatal: true,
+      reward: {
+        unlockLevel: 3,
+        livery: "Rescue"
+      },
       theme: {
         skyTop: "#1a1333",
         skyBottom: "#4a2c40",
@@ -230,28 +252,55 @@
         groundColor: "#15192b",
         groundEdge: "#475569"
       },
-      spawn: { x: 114, y: 332, angle: 0.04 },
+      spawn: { x: 110, y: 318, angle: 0 },
       rescueBase: {
-        x: 30,
+        x: 28,
         y: 372,
-        w: 168,
+        w: 162,
         h: 120,
         label: "RESCUE BASE"
       },
       landingPads: [
-        { id: "pad-a", x: 468, y: 336, w: 124, h: 22, label: "ROOF PAD A", active: true },
-        { id: "pad-b", x: 742, y: 274, w: 128, h: 22, label: "HIGH PAD B", active: true }
+        { id: "pad-a", x: 452, y: 344, w: 132, h: 22, label: "ROOF PAD A", active: true },
+        {
+          id: "pad-b",
+          x: 726,
+          y: 256,
+          w: 136,
+          h: 22,
+          label: "LIFT PAD B",
+          active: true,
+          motion: { axis: "y", amplitude: 44, speed: 1.15, phase: 1.2 }
+        }
       ],
       survivors: [
-        { id: "s1", x: 512, y: 336, w: 18, h: 28, state: "waiting", phase: 0.4, highlighted: true },
-        { id: "s2", x: 550, y: 336, w: 18, h: 28, state: "waiting", phase: 2.1, highlighted: false },
-        { id: "s3", x: 806, y: 274, w: 18, h: 28, state: "waiting", phase: 3.4, highlighted: false }
+        { id: "s1", padId: "pad-a", x: 498, y: 344, w: 18, h: 28, state: "waiting", phase: 0.4, highlighted: true },
+        { id: "s2", padId: "pad-a", x: 540, y: 344, w: 18, h: 28, state: "waiting", phase: 2.1, highlighted: false },
+        { id: "s3", padId: "pad-b", x: 794, y: 256, w: 18, h: 28, state: "waiting", phase: 3.4, highlighted: false }
       ],
       obstacles: [
-        { type: "barrier", x: 232, y: 446, w: 66, h: 46, label: "HAZARD" },
-        { type: "tower", x: 334, y: 210, w: 54, h: 282, label: "TOWER" },
-        { type: "building", x: 454, y: 358, w: 152, h: 134, label: "" },
-        { type: "building", x: 724, y: 296, w: 164, h: 196, label: "" }
+        { type: "barrier", x: 218, y: 446, w: 60, h: 46, label: "HAZARD" },
+        { type: "tower", x: 312, y: 280, w: 50, h: 212, label: "TOWER" },
+        {
+          type: "barrier",
+          x: 304,
+          y: 124,
+          w: 66,
+          h: 34,
+          label: "GATE",
+          motion: { axis: "y", amplitude: 46, speed: 1.45, phase: 0.0 }
+        },
+        { type: "building", x: 438, y: 366, w: 160, h: 126, label: "" },
+        {
+          type: "barrier",
+          x: 634,
+          y: 182,
+          w: 60,
+          h: 28,
+          label: "DRONE",
+          motion: { axis: "x", amplitude: 34, speed: 1.65, phase: 0.8 }
+        },
+        { type: "tower", x: 774, y: 326, w: 40, h: 166, label: "LIFT RAIL" }
       ],
       hints: [],
       wind: { x: 0 }
@@ -277,12 +326,14 @@
         name: data.name,
         subtitle: data.subtitle,
         objectiveText: data.objectiveText,
+        timeLimit: data.timeLimit || 0,
         parTime: data.parTime || 60,
         safeLandingSpeed: data.safeLandingSpeed || PHYSICS.SAFE_LANDING_SPEED,
         hardLandingFatal: Boolean(data.hardLandingFatal),
         reward: data.reward ? { ...data.reward } : null,
         theme: { ...data.theme },
         wind: { ...data.wind },
+        stageTime: 0,
         hints: (data.hints || []).map((h) => ({ ...h })),
         helicopter: {
           x: data.spawn.x,
@@ -296,21 +347,39 @@
           thrusting: false,
           landed: false,
           landedSurface: null,
+          landedPadId: null,
           lastLandingSpeed: 0,
           hitCooldown: 0,
           aboard: 0,
           capacity: 3
         },
         rescueBase: { ...data.rescueBase },
-        landingPads: data.landingPads.map((pad) => ({ ...pad })),
-        survivors: data.survivors.map((surv) => ({
-          ...surv,
-          homeX: surv.x,
-          homeY: surv.y,
-          highlighted: false,
-          winchProgress: 0
+        landingPads: data.landingPads.map((pad) => ({
+          ...pad,
+          baseX: pad.x,
+          baseY: pad.y,
+          dx: 0,
+          dy: 0,
+          vy: 0,
+          motion: pad.motion ? { ...pad.motion } : null
         })),
-        obstacles: data.obstacles.map((obs) => ({ ...obs }))
+        survivors: data.survivors.map((surv) => {
+          const pad = data.landingPads.find((p) => p.id === surv.padId);
+          return {
+            ...surv,
+            homeX: surv.x,
+            homeY: surv.y,
+            padOffsetX: pad ? surv.x - pad.x : 0,
+            highlighted: false,
+            winchProgress: 0
+          };
+        }),
+        obstacles: data.obstacles.map((obs) => ({
+          ...obs,
+          baseX: obs.x,
+          baseY: obs.y,
+          motion: obs.motion ? { ...obs.motion } : null
+        }))
       };
 
       resetMission(data.survivors.length);
@@ -501,14 +570,23 @@
     }
   }
 
+  function getButtonsForState(stateName) {
+    const buttons = uiButtons[stateName];
+    if (!buttons) {
+      return [];
+    }
+    if (stateName === GameState.WIN && levelManager.currentIndex + 1 >= LEVELS.length) {
+      return buttons.filter((btn) => btn.id !== "next");
+    }
+    return buttons;
+  }
+
   function handleCanvasClick(x, y) {
-    const buttons = uiButtons[stateManager.current];
-    if (buttons) {
-      for (const btn of buttons) {
-        if (isPointInRect(x, y, btn)) {
-          handleButtonAction(btn.id);
-          return true;
-        }
+    const buttons = getButtonsForState(stateManager.current);
+    for (const btn of buttons) {
+      if (isPointInRect(x, y, btn)) {
+        handleButtonAction(btn.id);
+        return true;
       }
     }
     return false;
@@ -772,11 +850,12 @@
     ctx.stroke();
 
     // Tail stripe
-    ctx.fillStyle = "#ef4444";
+    const isRescueLivery = progression.activeLivery === "Rescue";
+    ctx.fillStyle = isRescueLivery ? "#fbbf24" : "#ef4444";
     ctx.fillRect(-29, -5.2, 6, 4.5);
 
     // Tail fin
-    ctx.fillStyle = "#ef4444";
+    ctx.fillStyle = isRescueLivery ? "#ea580c" : "#ef4444";
     ctx.beginPath();
     ctx.moveTo(-32, -4);
     ctx.lineTo(-39, -15);
@@ -799,7 +878,7 @@
     ctx.fill();
 
     // Main fuselage body
-    ctx.fillStyle = "#f8fafc";
+    ctx.fillStyle = isRescueLivery ? "#fef08a" : "#f8fafc";
     ctx.strokeStyle = "#1e293b";
     ctx.lineWidth = 1.8;
     drawRoundedRectPath(-18, -9, 40, 20, 9);
@@ -810,9 +889,9 @@
     ctx.save();
     drawRoundedRectPath(-18, -9, 40, 20, 9);
     ctx.clip();
-    ctx.fillStyle = "#ef4444";
+    ctx.fillStyle = isRescueLivery ? "#ea580c" : "#ef4444";
     ctx.fillRect(-18, 2, 40, 9);
-    ctx.fillStyle = "#f59e0b";
+    ctx.fillStyle = isRescueLivery ? "#38bdf8" : "#f59e0b";
     ctx.fillRect(-18, 0, 40, 2.5);
     ctx.restore();
 
@@ -1271,27 +1350,33 @@
   function getLandingSurfaces(scene) {
     const surfaces = [
       {
+        id: "base",
         type: "base",
         x: scene.rescueBase.x,
         y: scene.rescueBase.y,
         w: scene.rescueBase.w,
+        vy: 0,
         label: scene.rescueBase.label
       }
     ];
     for (const pad of scene.landingPads) {
       surfaces.push({
+        id: pad.id,
         type: "pad",
         x: pad.x,
         y: pad.y,
         w: pad.w,
+        vy: pad.vy || 0,
         label: pad.label
       });
     }
     surfaces.push({
+      id: "ground",
       type: "ground",
       x: 0,
       y: scene.theme.groundY,
       w: CANVAS_WIDTH,
+      vy: 0,
       label: "GROUND"
     });
     return surfaces;
@@ -1560,8 +1645,9 @@
     for (const surface of surfaces) {
       const margin = surface.type === "ground" ? 0 : 8;
       const withinX = heli.x >= surface.x + margin && heli.x <= surface.x + surface.w - margin;
-      if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
-        const touchdownSpeed = Math.round(heli.vy);
+      if (withinX && prevBottom <= surface.y + 8 && newBottom >= surface.y) {
+        const relativeVy = heli.vy - (surface.vy || 0);
+        const touchdownSpeed = Math.round(Math.max(0, relativeVy));
         const tiltOk = Math.abs(heli.angle) <= PHYSICS.SAFE_LANDING_TILT;
         const speedOk = touchdownSpeed <= maxSafeSpeed;
 
@@ -1587,8 +1673,62 @@
           heli.vx = 0;
           heli.landed = true;
           heli.landedSurface = surface.type;
+          heli.landedPadId = surface.id || null;
         }
         return;
+      }
+    }
+  }
+
+  function updateShiftingStage(scene, dt) {
+    scene.stageTime += dt;
+    const t = scene.stageTime;
+    const heli = scene.helicopter;
+
+    // Shift moving obstacles
+    for (const obs of scene.obstacles) {
+      if (!obs.motion) {
+        continue;
+      }
+      const offset = Math.sin(t * obs.motion.speed + (obs.motion.phase || 0)) * obs.motion.amplitude;
+      if (obs.motion.axis === "x") {
+        obs.x = obs.baseX + offset;
+      } else {
+        obs.y = obs.baseY + offset;
+      }
+    }
+
+    // Shift moving landing pads and carry anchored survivors + landed helicopter
+    for (const pad of scene.landingPads) {
+      const prevX = pad.x;
+      const prevY = pad.y;
+      if (pad.motion) {
+        const offset = Math.sin(t * pad.motion.speed + (pad.motion.phase || 0)) * pad.motion.amplitude;
+        if (pad.motion.axis === "x") {
+          pad.x = pad.baseX + offset;
+        } else {
+          pad.y = pad.baseY + offset;
+        }
+      }
+      pad.dx = pad.x - prevX;
+      pad.dy = pad.y - prevY;
+      pad.vy = dt > 0 ? pad.dy / dt : 0;
+
+      if (pad.dx !== 0 || pad.dy !== 0) {
+        for (const surv of scene.survivors) {
+          if (surv.padId === pad.id) {
+            surv.homeX = pad.x + surv.padOffsetX;
+            surv.homeY = pad.y;
+            if (surv.state === "waiting") {
+              surv.x = surv.homeX;
+              surv.y = surv.homeY;
+            }
+          }
+        }
+        if (heli.landed && heli.landedPadId === pad.id) {
+          heli.x += pad.dx;
+          heli.y += pad.dy;
+        }
       }
     }
   }
@@ -1612,6 +1752,7 @@
       if (thrustUp) {
         heli.landed = false;
         heli.landedSurface = null;
+        heli.landedPadId = null;
         heli.vy = -42;
       } else {
         heli.vx = 0;
@@ -1720,9 +1861,18 @@
           mission.feedback.timer = Math.max(0, mission.feedback.timer - dt);
         }
         if (levelManager.scene) {
-          updateHelicopterFlight(levelManager.scene, dt);
+          const scene = levelManager.scene;
+          if (scene.timeLimit > 0 && mission.timer >= scene.timeLimit) {
+            mission.timer = scene.timeLimit;
+            stateManager.setState(GameState.LOSE, {
+              message: `TIME EXPIRED (0.0 s remaining)!`
+            });
+            break;
+          }
+          updateShiftingStage(scene, dt);
+          updateHelicopterFlight(scene, dt);
           if (stateManager.is(GameState.PLAYING)) {
-            updateWinchAndSurvivors(levelManager.scene, dt);
+            updateWinchAndSurvivors(scene, dt);
           }
         }
         break;
@@ -1838,18 +1988,25 @@
       drawButton(btn);
     }
 
-    // Earned badges & unlock feedback on Menu
+    // Earned badges & liveries on Menu
     ctx.font = "600 12px system-ui, sans-serif";
     if (mission.feedback.timer > 0 && mission.feedback.text) {
       ctx.fillStyle = mission.feedback.color;
       ctx.fillText(mission.feedback.text, CANVAS_WIDTH / 2, 400);
     } else {
-      const badgeText =
-        progression.badges.length > 0
-          ? `Badges Earned: ${progression.badges.map((b) => `🏅 ${b}`).join("  •  ")}`
+      const rewardParts = [];
+      for (const b of progression.badges) {
+        rewardParts.push(`🏅 ${b} Badge`);
+      }
+      if (progression.liveries.includes("Rescue")) {
+        rewardParts.push("🚁 Rescue Livery");
+      }
+      const rewardText =
+        rewardParts.length > 0
+          ? `Rewards: ${rewardParts.join("  •  ")}`
           : "Beat Level 1 (all landings <= 40 px/s) to earn the Pilot Badge & unlock Level 2";
-      ctx.fillStyle = progression.badges.length > 0 ? "#4ade80" : "#94a3b8";
-      ctx.fillText(badgeText, CANVAS_WIDTH / 2, 400);
+      ctx.fillStyle = rewardParts.length > 0 ? "#4ade80" : "#94a3b8";
+      ctx.fillText(rewardText, CANVAS_WIDTH / 2, 400);
     }
     ctx.restore();
   }
@@ -1985,14 +2142,27 @@
     }
 
     // 5. Timer Card (x: 642..738)
+    const isCountdown = scene.timeLimit > 0;
+    const displaySeconds = isCountdown
+      ? Math.max(0, scene.timeLimit - mission.timer)
+      : mission.timer;
+    let timerColor = "#f8fafc";
+    if (isCountdown) {
+      if (displaySeconds <= 10) {
+        timerColor = Math.sin(loopMetrics.totalTime * 10) > 0 ? "#ef4444" : "#fca5a5";
+      } else if (displaySeconds <= 25) {
+        timerColor = "#fbbf24";
+      }
+    }
+
     ctx.textAlign = "left";
     drawHudCard(642, 6, 96, 38);
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = isCountdown && displaySeconds <= 10 ? "#fca5a5" : "#94a3b8";
     ctx.font = "bold 10px monospace";
-    ctx.fillText("TIMER", 650, 19);
-    ctx.fillStyle = "#f8fafc";
+    ctx.fillText(isCountdown ? "TIME LEFT" : "TIMER", 650, 19);
+    ctx.fillStyle = timerColor;
     ctx.font = "bold 13px monospace";
-    ctx.fillText(formatTime(mission.timer), 650, 36);
+    ctx.fillText(formatTime(displaySeconds), 650, 36);
 
     // 6. Level Switch Buttons & Shortcut Hints (x: 746..950)
     for (const btn of uiButtons.playing) {
@@ -2045,6 +2215,32 @@
     ctx.restore();
   }
 
+  function drawShiftingTracks(scene) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+
+    const movingItems = [...scene.obstacles, ...scene.landingPads];
+    for (const item of movingItems) {
+      if (!item.motion) {
+        continue;
+      }
+      const cx = item.baseX + item.w / 2;
+      const cy = item.baseY + item.h / 2;
+      ctx.beginPath();
+      if (item.motion.axis === "x") {
+        ctx.moveTo(cx - item.motion.amplitude, cy);
+        ctx.lineTo(cx + item.motion.amplitude, cy);
+      } else {
+        ctx.moveTo(cx, cy - item.motion.amplitude);
+        ctx.lineTo(cx, cy + item.motion.amplitude);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawPlayingScene() {
     const scene = levelManager.scene;
     if (!scene) {
@@ -2053,6 +2249,7 @@
     const t = loopMetrics.totalTime;
 
     drawGroundSurface(scene.theme);
+    drawShiftingTracks(scene);
 
     // Subtle in-world tutorial hints when defined on the level
     if (scene.hints && scene.hints.length > 0) {
@@ -2356,23 +2553,27 @@
             { label: "CLEAR TIME", value: formatTime(mission.timer), color: "#fbbf24" },
             { label: "MAX TOUCH", value: `${mission.maxLandingSpeed} px/s`, color: "#38bdf8" }
           ],
-          buttons: uiButtons.win
+          buttons: getButtonsForState(GameState.WIN)
         });
         break;
       }
       case GameState.LOSE: {
         drawPlayingScene();
         const scene = levelManager.scene;
+        const isCountdown = scene && scene.timeLimit > 0;
+        const timeStatValue = isCountdown
+          ? formatTime(Math.max(0, scene.timeLimit - mission.timer))
+          : formatTime(mission.timer);
         drawModalOverlay({
           title: "MISSION FAILED",
           titleColor: "#ef4444",
           subtitle: mission.statusMessage || `${scene ? scene.name : "Mission"} — Hull integrity lost`,
           stats: [
             { label: "RESCUED", value: `${mission.rescued}/${mission.totalSurvivors}`, color: "#cbd5e1" },
-            { label: "ELAPSED", value: formatTime(mission.timer), color: "#fbbf24" },
+            { label: isCountdown ? "TIME LEFT" : "ELAPSED", value: timeStatValue, color: "#fbbf24" },
             { label: "HULL HITS", value: `${mission.hullHits}/${mission.maxHullHits}`, color: "#ef4444" }
           ],
-          buttons: uiButtons.lose
+          buttons: getButtonsForState(GameState.LOSE)
         });
         break;
       }
