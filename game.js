@@ -65,48 +65,138 @@
     statusMessage: ""
   };
 
-  // Sample scene entities used to render and inspect all procedural sprites
-  const spriteShowcase = {
-    helicopter: {
-      x: 340,
-      y: 195,
-      w: 64,
-      h: 28,
-      angle: 0.06,
-      rotorAngle: 0,
-      thrusting: true,
-      landed: false,
-      aboard: 1,
-      capacity: 3
+  // Placeholder level definitions read by the level loader
+  const LEVELS = [
+    {
+      id: 1,
+      name: "Level 1: Tutorial",
+      subtitle: "Calm skies • Clear approach • 2 survivors",
+      theme: {
+        skyTop: "#0d1b2e",
+        skyBottom: "#1d3a5c",
+        groundY: 492,
+        groundColor: "#132033",
+        groundEdge: "#334155"
+      },
+      spawn: { x: 120, y: 340, angle: 0 },
+      rescueBase: {
+        x: 36,
+        y: 372,
+        w: 168,
+        h: 120,
+        label: "RESCUE BASE"
+      },
+      landingPads: [
+        { id: "pad-1", x: 670, y: 470, w: 140, h: 22, label: "PAD 1", active: true }
+      ],
+      survivors: [
+        { id: "s1", x: 718, y: 470, w: 18, h: 28, state: "waiting", phase: 0.0, highlighted: true },
+        { id: "s2", x: 762, y: 470, w: 18, h: 28, state: "waiting", phase: 1.7, highlighted: false }
+      ],
+      obstacles: [
+        { type: "rock", x: 372, y: 392, w: 108, h: 100, label: "RIDGE" }
+      ],
+      wind: { x: 0 }
     },
-    rescueBase: {
-      x: 36,
-      y: 372,
-      w: 168,
-      h: 120,
-      padY: 372,
-      label: "RESCUE BASE"
+    {
+      id: 2,
+      name: "Level 2: Official Challenge",
+      subtitle: "Dusk skyline • Tower & rooftop pads • 3 survivors",
+      theme: {
+        skyTop: "#1a1333",
+        skyBottom: "#4a2c40",
+        groundY: 492,
+        groundColor: "#15192b",
+        groundEdge: "#475569"
+      },
+      spawn: { x: 114, y: 340, angle: 0.04 },
+      rescueBase: {
+        x: 30,
+        y: 372,
+        w: 168,
+        h: 120,
+        label: "RESCUE BASE"
+      },
+      landingPads: [
+        { id: "pad-a", x: 468, y: 336, w: 124, h: 22, label: "ROOF PAD A", active: true },
+        { id: "pad-b", x: 742, y: 274, w: 128, h: 22, label: "HIGH PAD B", active: true }
+      ],
+      survivors: [
+        { id: "s1", x: 512, y: 336, w: 18, h: 28, state: "waiting", phase: 0.4, highlighted: true },
+        { id: "s2", x: 550, y: 336, w: 18, h: 28, state: "waiting", phase: 2.1, highlighted: false },
+        { id: "s3", x: 806, y: 274, w: 18, h: 28, state: "waiting", phase: 3.4, highlighted: false }
+      ],
+      obstacles: [
+        { type: "barrier", x: 232, y: 446, w: 66, h: 46, label: "HAZARD" },
+        { type: "tower", x: 334, y: 210, w: 54, h: 282, label: "TOWER" },
+        { type: "building", x: 454, y: 358, w: 152, h: 134, label: "" },
+        { type: "building", x: 724, y: 296, w: 164, h: 196, label: "" }
+      ],
+      wind: { x: 0 }
+    }
+  ];
+
+  const levelManager = {
+    currentIndex: 0,
+    scene: null,
+
+    load(index) {
+      const safeIndex = clamp(index, 0, LEVELS.length - 1);
+      const data = LEVELS[safeIndex];
+      this.currentIndex = safeIndex;
+
+      this.scene = {
+        id: data.id,
+        name: data.name,
+        subtitle: data.subtitle,
+        theme: { ...data.theme },
+        wind: { ...data.wind },
+        helicopter: {
+          x: data.spawn.x,
+          y: data.spawn.y,
+          w: 64,
+          h: 28,
+          vx: 0,
+          vy: 0,
+          angle: data.spawn.angle || 0,
+          rotorAngle: 0,
+          thrusting: true,
+          landed: false,
+          aboard: 0,
+          capacity: 3
+        },
+        rescueBase: { ...data.rescueBase },
+        landingPads: data.landingPads.map((pad) => ({ ...pad })),
+        survivors: data.survivors.map((surv) => ({ ...surv })),
+        obstacles: data.obstacles.map((obs) => ({ ...obs }))
+      };
+
+      resetMission();
+      return this.scene;
     },
-    landingPads: [
-      { x: 420, y: 470, w: 120, h: 22, label: "PAD A", active: true },
-      { x: 740, y: 316, w: 124, h: 22, label: "PAD B", active: false }
-    ],
-    survivors: [
-      { x: 462, y: 470, w: 18, h: 28, state: "waiting", phase: 0.0, highlighted: true },
-      { x: 502, y: 470, w: 18, h: 28, state: "waiting", phase: 1.8, highlighted: false },
-      { x: 802, y: 316, w: 18, h: 28, state: "waiting", phase: 3.1, highlighted: false }
-    ],
-    obstacles: [
-      { type: "rock", x: 258, y: 378, w: 92, h: 114, label: "ROCK" },
-      { type: "tower", x: 586, y: 230, w: 54, h: 262, label: "TOWER" },
-      { type: "building", x: 722, y: 338, w: 160, h: 154, label: "ROOFTOP" },
-      { type: "barrier", x: 648, y: 446, w: 66, h: 46, label: "HAZARD" }
-    ]
+
+    reload() {
+      return this.load(this.currentIndex);
+    },
+
+    next() {
+      return this.load((this.currentIndex + 1) % LEVELS.length);
+    },
+
+    prev() {
+      return this.load((this.currentIndex - 1 + LEVELS.length) % LEVELS.length);
+    }
   };
 
   const uiButtons = {
     menu: [
-      { id: "start", label: "Start Mission", x: 370, y: 310, w: 220, h: 48, primary: true }
+      { id: "level-0", label: "Level 1: Tutorial", x: 268, y: 264, w: 204, h: 36, levelIndex: 0 },
+      { id: "level-1", label: "Level 2: Challenge", x: 488, y: 264, w: 204, h: 36, levelIndex: 1 },
+      { id: "start", label: "Start Mission", x: 370, y: 322, w: 220, h: 48, primary: true }
+    ],
+    playing: [
+      { id: "level-0", label: "L1", x: 590, y: 8, w: 36, h: 26, levelIndex: 0 },
+      { id: "level-1", label: "L2", x: 632, y: 8, w: 36, h: 26, levelIndex: 1 }
     ],
     paused: [
       { id: "resume", label: "Resume (Esc)", x: 370, y: 230, w: 220, h: 44, primary: true },
@@ -164,7 +254,7 @@
       if (nextState === GameState.PLAYING) {
         const resuming = prevState === GameState.PAUSED && !options.reset;
         if (!resuming) {
-          resetMission();
+          levelManager.reload();
         }
       } else if (nextState === GameState.MENU) {
         resetMission();
@@ -215,6 +305,12 @@
   }
 
   function handleButtonAction(buttonId) {
+    if (buttonId.startsWith("level-")) {
+      const idx = Number(buttonId.split("-")[1]);
+      levelManager.load(idx);
+      return;
+    }
+
     switch (buttonId) {
       case "start":
         stateManager.setState(GameState.PLAYING, { reset: true });
@@ -314,6 +410,22 @@
         e.preventDefault();
         stateManager.setState(GameState.MENU);
       }
+      return;
+    }
+
+    if (e.code === "Digit1" || e.code === "Digit2") {
+      const levelIndex = e.code === "Digit1" ? 0 : 1;
+      levelManager.load(levelIndex);
+      return;
+    }
+
+    if (e.code === "BracketLeft") {
+      levelManager.prev();
+      return;
+    }
+
+    if (e.code === "BracketRight") {
+      levelManager.next();
       return;
     }
 
@@ -953,12 +1065,12 @@
     ctx.restore();
   }
 
-  function drawGroundSurface() {
+  function drawGroundSurface(theme) {
     ctx.save();
-    const groundY = 492;
-    ctx.fillStyle = "#132033";
+    const groundY = theme ? theme.groundY : 492;
+    ctx.fillStyle = theme ? theme.groundColor : "#132033";
     ctx.fillRect(0, groundY, CANVAS_WIDTH, CANVAS_HEIGHT - groundY);
-    ctx.strokeStyle = "#334155";
+    ctx.strokeStyle = theme ? theme.groundEdge : "#334155";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, groundY);
@@ -977,7 +1089,9 @@
         break;
       case GameState.PLAYING:
         mission.timer += dt;
-        spriteShowcase.helicopter.rotorAngle += dt * 28;
+        if (levelManager.scene) {
+          levelManager.scene.helicopter.rotorAngle += dt * 28;
+        }
         break;
       case GameState.PAUSED:
       case GameState.WIN:
@@ -998,9 +1112,10 @@
   }
 
   function drawBackdrop() {
+    const theme = levelManager.scene ? levelManager.scene.theme : null;
     const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-    sky.addColorStop(0, "#0d1b2e");
-    sky.addColorStop(1, "#1b3352");
+    sky.addColorStop(0, theme ? theme.skyTop : "#0d1b2e");
+    sky.addColorStop(1, theme ? theme.skyBottom : "#1b3352");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
@@ -1022,11 +1137,20 @@
 
   function drawButton(btn) {
     const hovered = input.mouse.inside && isPointInRect(input.mouse.x, input.mouse.y, btn);
+    const isSelectedLevel =
+      typeof btn.levelIndex === "number" && btn.levelIndex === levelManager.currentIndex;
+
     ctx.save();
-    ctx.fillStyle = btn.primary
-      ? (hovered ? "#fbbf24" : "#f59e0b")
-      : (hovered ? "#273b59" : "#1e293b");
-    ctx.strokeStyle = btn.primary ? "#fde68a" : "#475569";
+    if (btn.primary) {
+      ctx.fillStyle = hovered ? "#fbbf24" : "#f59e0b";
+      ctx.strokeStyle = "#fde68a";
+    } else if (isSelectedLevel) {
+      ctx.fillStyle = hovered ? "#0284c7" : "#0369a1";
+      ctx.strokeStyle = "#38bdf8";
+    } else {
+      ctx.fillStyle = hovered ? "#273b59" : "#1e293b";
+      ctx.strokeStyle = "#475569";
+    }
     ctx.lineWidth = 2;
 
     ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
@@ -1035,31 +1159,36 @@
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = btn.primary ? "#0f172a" : "#f8fafc";
-    ctx.font = "bold 16px system-ui, sans-serif";
+    ctx.font = btn.h <= 36 ? "bold 13px system-ui, sans-serif" : "bold 16px system-ui, sans-serif";
     ctx.fillText(btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2);
     ctx.restore();
   }
 
   function drawMenu() {
+    const currentDef = LEVELS[levelManager.currentIndex];
     ctx.save();
     ctx.fillStyle = "rgba(11, 19, 32, 0.84)";
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 2;
-    ctx.fillRect(210, 120, 540, 290);
-    ctx.strokeRect(210, 120, 540, 290);
+    ctx.fillRect(210, 110, 540, 300);
+    ctx.strokeRect(210, 110, 540, 300);
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 32px system-ui, sans-serif";
-    ctx.fillText("HELICOPTER RESCUE", CANVAS_WIDTH / 2, 182);
+    ctx.fillText("HELICOPTER RESCUE", CANVAS_WIDTH / 2, 168);
 
     ctx.fillStyle = "#f59e0b";
     ctx.font = "600 15px system-ui, sans-serif";
-    ctx.fillText("G0984  •  Emergency  •  Land Safely & Extract Survivors", CANVAS_WIDTH / 2, 218);
+    ctx.fillText("G0984  •  Emergency  •  Land Safely & Extract Survivors", CANVAS_WIDTH / 2, 202);
 
     ctx.fillStyle = "#94a3b8";
-    ctx.font = "14px system-ui, sans-serif";
-    ctx.fillText("Press Enter / Space or click Start Mission", CANVAS_WIDTH / 2, 274);
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText(
+      `Selected: ${currentDef.name} — ${currentDef.subtitle}`,
+      CANVAS_WIDTH / 2,
+      240
+    );
 
     for (const btn of uiButtons.menu) {
       drawButton(btn);
@@ -1068,34 +1197,33 @@
   }
 
   function drawPlayingScene() {
+    const scene = levelManager.scene;
+    if (!scene) {
+      return;
+    }
     const t = loopMetrics.totalTime;
 
-    drawGroundSurface();
+    drawGroundSurface(scene.theme);
 
-    // Obstacles
-    for (const obs of spriteShowcase.obstacles) {
+    for (const obs of scene.obstacles) {
       drawObstacleSprite(obs, t);
     }
 
-    // Rescue Base
-    drawRescueBaseSprite(spriteShowcase.rescueBase, t);
+    drawRescueBaseSprite(scene.rescueBase, t);
 
-    // Landing Pads
-    for (const pad of spriteShowcase.landingPads) {
+    for (const pad of scene.landingPads) {
       drawLandingPadSprite(pad, t);
     }
 
-    // Survivors
-    for (const surv of spriteShowcase.survivors) {
+    for (const surv of scene.survivors) {
       drawSurvivorSprite(surv, t);
     }
 
-    // Helicopter
-    drawHelicopterSprite(spriteShowcase.helicopter, t);
+    drawHelicopterSprite(scene.helicopter, t);
 
     // Top bar
     ctx.save();
-    ctx.fillStyle = "rgba(11, 19, 32, 0.82)";
+    ctx.fillStyle = "rgba(11, 19, 32, 0.84)";
     ctx.fillRect(0, 0, CANVAS_WIDTH, 42);
     ctx.strokeStyle = "#2a3f5f";
     ctx.lineWidth = 1;
@@ -1107,22 +1235,20 @@
     ctx.fillStyle = "#f8fafc";
     ctx.font = "600 14px system-ui, sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText("SPRITE SHOWCASE  •  STATE: PLAYING", 18, 26);
+    ctx.fillText(scene.name.toUpperCase(), 18, 26);
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#f59e0b";
-    ctx.fillText(`TIMER: ${formatTime(mission.timer)}`, CANVAS_WIDTH / 2, 26);
+    ctx.fillText(`TIMER: ${formatTime(mission.timer)}`, 480, 26);
+
+    for (const btn of uiButtons.playing) {
+      drawButton(btn);
+    }
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#94a3b8";
-    ctx.fillText("F3: Debug  •  Esc: Pause  •  R: Restart", CANVAS_WIDTH - 18, 26);
-
-    // Subtle helicopter label
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#cbd5e1";
-    ctx.font = "bold 10px monospace";
-    ctx.fillText("HELICOPTER", spriteShowcase.helicopter.x, spriteShowcase.helicopter.y + 34);
-    ctx.fillText("SURVIVORS", 482, 422);
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("1/2: Level  •  Esc: Pause  •  R: Restart", CANVAS_WIDTH - 16, 26);
     ctx.restore();
   }
 
@@ -1341,13 +1467,18 @@
   }
 
   function init() {
+    levelManager.load(0);
     bindEvents();
     loopMetrics.rafId = requestAnimationFrame(gameLoop);
 
     window.HelicopterRescue = {
       GameState,
+      LEVELS,
       getState: () => stateManager.current,
       setState: (next, opts) => stateManager.setState(next, opts),
+      loadLevel: (idx) => levelManager.load(idx),
+      nextLevel: () => levelManager.next(),
+      getCurrentLevel: () => levelManager.scene,
       getInput: () => input
     };
   }
