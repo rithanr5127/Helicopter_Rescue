@@ -51,25 +51,92 @@
   };
 
   const PHYSICS = Object.freeze({
-    GRAVITY: 240,
-    THRUST_ACCEL: 490,
-    DESCEND_ACCEL: 110,
-    HORIZONTAL_ACCEL: 340,
-    AIR_DRAG_X: 1.6,
-    AIR_DRAG_Y: 1.35,
-    MAX_FALL_SPEED: 220,
-    MAX_RISE_SPEED: 210,
-    MAX_HORIZONTAL_SPEED: 230,
-    MAX_TILT: 0.38,
+    GRAVITY: 195,
+    THRUST_ACCEL: 430,
+    HORIZONTAL_ACCEL: 330,
+    AIR_DRAG_X: 1.75,
+    AIR_DRAG_Y: 1.95,
+    MAX_FALL_SPEED: 200,
+    MAX_RISE_SPEED: 200,
+    MAX_HORIZONTAL_SPEED: 225,
+    MAX_TILT: 0.36,
     SKID_OFFSET: 16,
-    SAFE_LANDING_SPEED: 125,
-    SAFE_LANDING_TILT: 0.30,
+    SAFE_LANDING_SPEED: 40,
+    SAFE_LANDING_TILT: 0.28,
     HIT_COOLDOWN: 0.9,
     MAX_HULL_HITS: 3,
     WINCH_RANGE_X: 115,
     WINCH_RANGE_Y: 56,
     WINCH_DURATION: 0.45
   });
+
+  const STORAGE_KEY = "helicopter_rescue_g0984_progress";
+
+  const progression = {
+    unlockedLevel: 1,
+    badges: [],
+
+    load() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.unlockedLevel === "number" && parsed.unlockedLevel >= 1) {
+          this.unlockedLevel = parsed.unlockedLevel;
+        }
+        if (Array.isArray(parsed.badges)) {
+          this.badges = parsed.badges.filter((b) => typeof b === "string");
+        }
+      } catch (_err) {
+        // Ignore storage errors in restricted environments
+      }
+    },
+
+    save() {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            unlockedLevel: this.unlockedLevel,
+            badges: this.badges
+          })
+        );
+      } catch (_err) {
+        // Ignore storage errors
+      }
+    },
+
+    isUnlocked(levelId) {
+      return levelId <= this.unlockedLevel;
+    },
+
+    grantReward(reward) {
+      const granted = [];
+      if (!reward) {
+        return granted;
+      }
+      if (typeof reward.unlockLevel === "number" && reward.unlockLevel > this.unlockedLevel) {
+        this.unlockedLevel = reward.unlockLevel;
+        granted.push(`Level ${reward.unlockLevel} Unlocked`);
+      }
+      if (reward.badge && !this.badges.includes(reward.badge)) {
+        this.badges.push(reward.badge);
+        granted.push(`${reward.badge} Badge`);
+      }
+      if (granted.length > 0) {
+        this.save();
+      }
+      return granted;
+    },
+
+    reset() {
+      this.unlockedLevel = 1;
+      this.badges = [];
+      this.save();
+    }
+  };
 
   const debugConfig = {
     showOverlay: false
@@ -89,6 +156,8 @@
     totalSurvivors: 0,
     hullHits: 0,
     maxHullHits: PHYSICS.MAX_HULL_HITS,
+    maxLandingSpeed: 0,
+    rewardText: "",
     statusMessage: "",
     feedback: {
       text: "",
@@ -97,14 +166,20 @@
     }
   };
 
-  // Placeholder level definitions read by the level loader
+  // Level definitions read by the level loader
   const LEVELS = [
     {
       id: 1,
       name: "Level 1: Tutorial",
-      subtitle: "Calm skies • Clear approach • 2 survivors",
-      objectiveText: "Land gently at PAD 1, winch 2 survivors, and return to Rescue Base.",
-      parTime: 45,
+      subtitle: "Low-hazard training • Max landing speed: 40 px/s • 2 survivors",
+      objectiveText: "Land gently (<=40 px/s) at PAD 1, winch 2 survivors, and return to Rescue Base.",
+      parTime: 50,
+      safeLandingSpeed: 40,
+      hardLandingFatal: true,
+      reward: {
+        unlockLevel: 2,
+        badge: "Pilot"
+      },
       theme: {
         skyTop: "#0d1b2e",
         skyBottom: "#1d3a5c",
@@ -112,23 +187,30 @@
         groundColor: "#132033",
         groundEdge: "#334155"
       },
-      spawn: { x: 120, y: 340, angle: 0 },
+      spawn: { x: 126, y: 318, angle: 0 },
       rescueBase: {
-        x: 36,
+        x: 38,
         y: 372,
-        w: 168,
+        w: 176,
         h: 120,
         label: "RESCUE BASE"
       },
       landingPads: [
-        { id: "pad-1", x: 670, y: 470, w: 140, h: 22, label: "PAD 1", active: true }
+        { id: "pad-1", x: 648, y: 470, w: 176, h: 22, label: "PAD 1", active: true }
       ],
       survivors: [
-        { id: "s1", x: 718, y: 470, w: 18, h: 28, state: "waiting", phase: 0.0, highlighted: true },
-        { id: "s2", x: 762, y: 470, w: 18, h: 28, state: "waiting", phase: 1.7, highlighted: false }
+        { id: "s1", x: 706, y: 470, w: 18, h: 28, state: "waiting", phase: 0.0, highlighted: true },
+        { id: "s2", x: 766, y: 470, w: 18, h: 28, state: "waiting", phase: 1.7, highlighted: false }
       ],
       obstacles: [
-        { type: "rock", x: 372, y: 392, w: 108, h: 100, label: "RIDGE" }
+        { type: "rock", x: 390, y: 424, w: 108, h: 68, label: "LOW RIDGE" }
+      ],
+      hints: [
+        { x: 126, y: 242, text: "W / UP / Hold Click: Thrust Up" },
+        { x: 126, y: 258, text: "A / D or Move Pointer: Lean" },
+        { x: 444, y: 356, text: "S / Down or Release Click: Descend Gently" },
+        { x: 444, y: 372, text: "Keep Touchdown <= 40 px/s!" },
+        { x: 736, y: 404, text: "Land -> E or Click Survivor to Winch" }
       ],
       wind: { x: 0 }
     },
@@ -138,6 +220,9 @@
       subtitle: "Dusk skyline • Tower & rooftop pads • 3 survivors",
       objectiveText: "Extract 3 survivors from elevated rooftop pads and return to Rescue Base.",
       parTime: 65,
+      safeLandingSpeed: 65,
+      hardLandingFatal: false,
+      reward: null,
       theme: {
         skyTop: "#1a1333",
         skyBottom: "#4a2c40",
@@ -145,7 +230,7 @@
         groundColor: "#15192b",
         groundEdge: "#475569"
       },
-      spawn: { x: 114, y: 340, angle: 0.04 },
+      spawn: { x: 114, y: 332, angle: 0.04 },
       rescueBase: {
         x: 30,
         y: 372,
@@ -168,6 +253,7 @@
         { type: "building", x: 454, y: 358, w: 152, h: 134, label: "" },
         { type: "building", x: 724, y: 296, w: 164, h: 196, label: "" }
       ],
+      hints: [],
       wind: { x: 0 }
     }
   ];
@@ -176,9 +262,14 @@
     currentIndex: 0,
     scene: null,
 
-    load(index) {
+    load(index, options = {}) {
       const safeIndex = clamp(index, 0, LEVELS.length - 1);
       const data = LEVELS[safeIndex];
+      if (!options.force && !progression.isUnlocked(data.id)) {
+        setMissionFeedback(`Complete Level ${data.id - 1} to unlock ${data.name}!`, "#fbbf24", 2.0);
+        return null;
+      }
+
       this.currentIndex = safeIndex;
 
       this.scene = {
@@ -187,8 +278,12 @@
         subtitle: data.subtitle,
         objectiveText: data.objectiveText,
         parTime: data.parTime || 60,
+        safeLandingSpeed: data.safeLandingSpeed || PHYSICS.SAFE_LANDING_SPEED,
+        hardLandingFatal: Boolean(data.hardLandingFatal),
+        reward: data.reward ? { ...data.reward } : null,
         theme: { ...data.theme },
         wind: { ...data.wind },
+        hints: (data.hints || []).map((h) => ({ ...h })),
         helicopter: {
           x: data.spawn.x,
           y: data.spawn.y,
@@ -223,15 +318,23 @@
     },
 
     reload() {
-      return this.load(this.currentIndex);
+      return this.load(this.currentIndex, { force: true });
     },
 
     next() {
-      return this.load((this.currentIndex + 1) % LEVELS.length);
+      const nextIdx = (this.currentIndex + 1) % LEVELS.length;
+      if (progression.isUnlocked(LEVELS[nextIdx].id)) {
+        return this.load(nextIdx);
+      }
+      return this.load(0, { force: true });
     },
 
     prev() {
-      return this.load((this.currentIndex - 1 + LEVELS.length) % LEVELS.length);
+      const prevIdx = (this.currentIndex - 1 + LEVELS.length) % LEVELS.length;
+      if (progression.isUnlocked(LEVELS[prevIdx].id)) {
+        return this.load(prevIdx);
+      }
+      return null;
     }
   };
 
@@ -274,6 +377,8 @@
     mission.totalSurvivors = totalSurvivors;
     mission.hullHits = 0;
     mission.maxHullHits = PHYSICS.MAX_HULL_HITS;
+    mission.maxLandingSpeed = 0;
+    mission.rewardText = "";
     mission.statusMessage = "";
     mission.feedback.text = "";
     mission.feedback.timer = 0;
@@ -1310,8 +1415,14 @@
       heli.aboard = 0;
 
       if (mission.rescued >= mission.totalSurvivors) {
+        const newlyGranted = progression.grantReward(scene.reward);
+        if (newlyGranted.length > 0) {
+          mission.rewardText = `Unlocked: ${newlyGranted.join(" + ")}`;
+        } else if (scene.reward && scene.reward.badge) {
+          mission.rewardText = `Badge Earned: ${scene.reward.badge}`;
+        }
         stateManager.setState(GameState.WIN, {
-          message: `Rescued ${mission.rescued}/${mission.totalSurvivors} in ${formatTime(mission.timer)}  •  Hull Hits: ${mission.hullHits}/${mission.maxHullHits}`
+          message: `Rescued ${mission.rescued}/${mission.totalSurvivors} in ${formatTime(mission.timer)}  •  Max Landing: ${mission.maxLandingSpeed} px/s`
         });
       } else {
         setMissionFeedback(`+${delivered} RESCUED AT BASE!`, "#4ade80", 2.2);
@@ -1445,24 +1556,33 @@
     }
 
     const surfaces = getLandingSurfaces(scene);
+    const maxSafeSpeed = scene.safeLandingSpeed || PHYSICS.SAFE_LANDING_SPEED;
     for (const surface of surfaces) {
       const margin = surface.type === "ground" ? 0 : 8;
       const withinX = heli.x >= surface.x + margin && heli.x <= surface.x + surface.w - margin;
       if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
         const touchdownSpeed = Math.round(heli.vy);
         const tiltOk = Math.abs(heli.angle) <= PHYSICS.SAFE_LANDING_TILT;
-        const speedOk = touchdownSpeed <= PHYSICS.SAFE_LANDING_SPEED;
+        const speedOk = touchdownSpeed <= maxSafeSpeed;
 
         heli.y = surface.y - PHYSICS.SKID_OFFSET;
         heli.lastLandingSpeed = touchdownSpeed;
 
         if (!speedOk || !tiltOk) {
-          const reason = !speedOk ? `HARD LANDING (${touchdownSpeed} px/s)!` : "UNLEVEL LANDING!";
-          // Always bounce off terrain/pad even if invulnerable so helicopter never clips underground
-          heli.vy = -85;
-          heli.vx *= 0.45;
-          triggerHullHit(scene, reason, heli.vx, -85);
+          const reason = !speedOk
+            ? `HARD LANDING (${touchdownSpeed} px/s > ${maxSafeSpeed} px/s)!`
+            : "UNLEVEL LANDING!";
+          if (scene.hardLandingFatal) {
+            mission.hullHits = Math.max(mission.hullHits, 1);
+            stateManager.setState(GameState.LOSE, { message: reason });
+          } else {
+            // Always bounce off terrain/pad even if invulnerable so helicopter never clips underground
+            heli.vy = -85;
+            heli.vx *= 0.45;
+            triggerHullHit(scene, reason, heli.vx, -85);
+          }
         } else {
+          mission.maxLandingSpeed = Math.max(mission.maxLandingSpeed, touchdownSpeed);
           heli.vy = 0;
           heli.vx = 0;
           heli.landed = true;
@@ -1523,7 +1643,13 @@
     if (thrustUp) {
       ay -= PHYSICS.THRUST_ACCEL * Math.cos(heli.angle);
     } else if (descend) {
-      ay += PHYSICS.DESCEND_ACCEL;
+      // Gentle descent control: softly settles vertical speed toward ~28 px/s (safe <= 40 px/s)
+      const gentleTargetVy = 28;
+      if (heli.vy > gentleTargetVy + 8) {
+        ay -= 360;
+      } else {
+        ay = (gentleTargetVy - heli.vy) * 4.5;
+      }
     }
 
     // Horizontal acceleration from helicopter tilt + wind
@@ -1584,6 +1710,9 @@
 
     switch (stateManager.current) {
       case GameState.MENU:
+        if (mission.feedback.timer > 0) {
+          mission.feedback.timer = Math.max(0, mission.feedback.timer - dt);
+        }
         break;
       case GameState.PLAYING:
         mission.timer += dt;
@@ -1640,14 +1769,18 @@
   }
 
   function drawButton(btn) {
-    const hovered = input.mouse.inside && isPointInRect(input.mouse.x, input.mouse.y, btn);
-    const isSelectedLevel =
-      typeof btn.levelIndex === "number" && btn.levelIndex === levelManager.currentIndex;
+    const hasLevel = typeof btn.levelIndex === "number";
+    const levelLocked = hasLevel && !progression.isUnlocked(LEVELS[btn.levelIndex].id);
+    const hovered = !levelLocked && input.mouse.inside && isPointInRect(input.mouse.x, input.mouse.y, btn);
+    const isSelectedLevel = hasLevel && btn.levelIndex === levelManager.currentIndex;
 
     ctx.save();
     if (btn.primary) {
       ctx.fillStyle = hovered ? "#fbbf24" : "#f59e0b";
       ctx.strokeStyle = "#fde68a";
+    } else if (levelLocked) {
+      ctx.fillStyle = "#111827";
+      ctx.strokeStyle = "#334155";
     } else if (isSelectedLevel) {
       ctx.fillStyle = hovered ? "#0284c7" : "#0369a1";
       ctx.strokeStyle = "#38bdf8";
@@ -1662,44 +1795,61 @@
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = btn.primary ? "#0f172a" : "#f8fafc";
-    ctx.font = btn.h <= 36 ? "bold 13px system-ui, sans-serif" : "bold 16px system-ui, sans-serif";
-    ctx.fillText(btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2);
+    ctx.fillStyle = btn.primary ? "#0f172a" : levelLocked ? "#64748b" : "#f8fafc";
+    ctx.font = btn.h <= 36 ? "bold 12px system-ui, sans-serif" : "bold 16px system-ui, sans-serif";
+    const displayLabel = levelLocked
+      ? (btn.w < 60 ? `${btn.label}🔒` : `🔒 ${btn.label}`)
+      : btn.label;
+    ctx.fillText(displayLabel, btn.x + btn.w / 2, btn.y + btn.h / 2);
     ctx.restore();
   }
 
   function drawMenu() {
     const currentDef = LEVELS[levelManager.currentIndex];
     ctx.save();
-    ctx.fillStyle = "rgba(11, 19, 32, 0.84)";
+    ctx.fillStyle = "rgba(11, 19, 32, 0.86)";
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 2;
-    ctx.fillRect(210, 110, 540, 300);
-    ctx.strokeRect(210, 110, 540, 300);
+    ctx.fillRect(210, 102, 540, 326);
+    ctx.strokeRect(210, 102, 540, 326);
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 32px system-ui, sans-serif";
-    ctx.fillText("HELICOPTER RESCUE", CANVAS_WIDTH / 2, 168);
+    ctx.fillText("HELICOPTER RESCUE", CANVAS_WIDTH / 2, 158);
 
     ctx.fillStyle = "#f59e0b";
     ctx.font = "600 15px system-ui, sans-serif";
-    ctx.fillText("G0984  •  Emergency  •  Land Safely & Extract Survivors", CANVAS_WIDTH / 2, 202);
+    ctx.fillText("G0984  •  Emergency  •  Land Safely & Extract Survivors", CANVAS_WIDTH / 2, 192);
 
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
       `Selected: ${currentDef.name} — ${currentDef.subtitle}`,
       CANVAS_WIDTH / 2,
-      232
+      224
     );
 
     ctx.fillStyle = "#94a3b8";
     ctx.font = "12px system-ui, sans-serif";
-    ctx.fillText(`Objective: ${currentDef.objectiveText}`, CANVAS_WIDTH / 2, 250);
+    ctx.fillText(`Objective: ${currentDef.objectiveText}`, CANVAS_WIDTH / 2, 244);
 
     for (const btn of uiButtons.menu) {
       drawButton(btn);
+    }
+
+    // Earned badges & unlock feedback on Menu
+    ctx.font = "600 12px system-ui, sans-serif";
+    if (mission.feedback.timer > 0 && mission.feedback.text) {
+      ctx.fillStyle = mission.feedback.color;
+      ctx.fillText(mission.feedback.text, CANVAS_WIDTH / 2, 400);
+    } else {
+      const badgeText =
+        progression.badges.length > 0
+          ? `Badges Earned: ${progression.badges.map((b) => `🏅 ${b}`).join("  •  ")}`
+          : "Beat Level 1 (all landings <= 40 px/s) to earn the Pilot Badge & unlock Level 2";
+      ctx.fillStyle = progression.badges.length > 0 ? "#4ade80" : "#94a3b8";
+      ctx.fillText(badgeText, CANVAS_WIDTH / 2, 400);
     }
     ctx.restore();
   }
@@ -1746,12 +1896,14 @@
     const winchingSurv = getActiveWinchSurvivor(scene);
 
     // Live vertical descent speed (or last touchdown speed when landed)
+    const maxSafeSpeed = scene.safeLandingSpeed || PHYSICS.SAFE_LANDING_SPEED;
+    const gaugeMax = Math.max(100, maxSafeSpeed * 2.5);
     const liveSpeed = heli.landed ? heli.lastLandingSpeed : Math.round(Math.max(0, heli.vy));
-    const speedRatio = clamp(liveSpeed / 180, 0, 1);
+    const speedRatio = clamp(liveSpeed / gaugeMax, 0, 1);
     const speedColor =
-      liveSpeed > PHYSICS.SAFE_LANDING_SPEED
+      liveSpeed > maxSafeSpeed
         ? "#ef4444"
-        : liveSpeed > 85
+        : liveSpeed > maxSafeSpeed * 0.75
           ? "#fbbf24"
           : "#4ade80";
     const hullColor =
@@ -1800,18 +1952,18 @@
     drawHudCard(368, 6, 140, 38);
     ctx.fillStyle = "#94a3b8";
     ctx.font = "bold 10px monospace";
-    ctx.fillText("LANDING SPD", 376, 19);
+    ctx.fillText(`LAND <=${maxSafeSpeed}`, 376, 19);
     ctx.textAlign = "right";
     ctx.fillStyle = speedColor;
     ctx.font = "bold 12px monospace";
     ctx.fillText(`${liveSpeed} px/s`, 500, 20);
 
-    // Speed gauge bar with safe limit tick at 125/180
+    // Speed gauge bar with safe limit tick
     ctx.fillStyle = "#1e293b";
     ctx.fillRect(376, 28, 124, 8);
     ctx.fillStyle = speedColor;
     ctx.fillRect(376, 28, 124 * speedRatio, 8);
-    const safeTickX = 376 + 124 * (PHYSICS.SAFE_LANDING_SPEED / 180);
+    const safeTickX = 376 + 124 * (maxSafeSpeed / gaugeMax);
     ctx.fillStyle = "#f8fafc";
     ctx.fillRect(safeTickX - 1, 26, 2, 12);
 
@@ -1901,6 +2053,18 @@
     const t = loopMetrics.totalTime;
 
     drawGroundSurface(scene.theme);
+
+    // Subtle in-world tutorial hints when defined on the level
+    if (scene.hints && scene.hints.length > 0) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.font = "600 12px system-ui, sans-serif";
+      ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+      for (const hint of scene.hints) {
+        ctx.fillText(hint.text, hint.x, hint.y);
+      }
+      ctx.restore();
+    }
 
     for (const obs of scene.obstacles) {
       drawObstacleSprite(obs, t);
@@ -2180,14 +2344,17 @@
             : mission.hullHits <= 1
               ? "★★☆ MISSION CLEARED"
               : "★☆☆ SAFE EXTRACTION";
+        const winSubtitle = mission.rewardText
+          ? `${rating}  •  ${mission.rewardText}`
+          : `${scene ? scene.name : "Mission"}  •  ${rating}`;
         drawModalOverlay({
           title: "MISSION COMPLETE",
           titleColor: "#22c55e",
-          subtitle: `${scene ? scene.name : "Mission"}  •  ${rating}`,
+          subtitle: winSubtitle,
           stats: [
             { label: "RESCUED", value: `${mission.rescued}/${mission.totalSurvivors}`, color: "#4ade80" },
             { label: "CLEAR TIME", value: formatTime(mission.timer), color: "#fbbf24" },
-            { label: "HULL HITS", value: `${mission.hullHits}/${mission.maxHullHits}`, color: mission.hullHits === 0 ? "#4ade80" : "#fbbf24" }
+            { label: "MAX TOUCH", value: `${mission.maxLandingSpeed} px/s`, color: "#38bdf8" }
           ],
           buttons: uiButtons.win
         });
@@ -2237,16 +2404,18 @@
   }
 
   function init() {
-    levelManager.load(0);
+    progression.load();
+    levelManager.load(0, { force: true });
     bindEvents();
     loopMetrics.rafId = requestAnimationFrame(gameLoop);
 
     window.HelicopterRescue = {
       GameState,
       LEVELS,
+      progression,
       getState: () => stateManager.current,
       setState: (next, opts) => stateManager.setState(next, opts),
-      loadLevel: (idx) => levelManager.load(idx),
+      loadLevel: (idx, opts) => levelManager.load(idx, opts),
       nextLevel: () => levelManager.next(),
       getCurrentLevel: () => levelManager.scene,
       getInput: () => input
