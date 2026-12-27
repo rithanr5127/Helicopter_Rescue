@@ -62,6 +62,10 @@
     MAX_HORIZONTAL_SPEED: 230,
     MAX_TILT: 0.38,
     SKID_OFFSET: 16,
+    SAFE_LANDING_SPEED: 125,
+    SAFE_LANDING_TILT: 0.30,
+    HIT_COOLDOWN: 0.9,
+    MAX_HULL_HITS: 3,
     WINCH_RANGE_X: 115,
     WINCH_RANGE_Y: 56,
     WINCH_DURATION: 0.45
@@ -83,7 +87,14 @@
     timer: 0,
     rescued: 0,
     totalSurvivors: 0,
-    statusMessage: ""
+    hullHits: 0,
+    maxHullHits: PHYSICS.MAX_HULL_HITS,
+    statusMessage: "",
+    feedback: {
+      text: "",
+      color: "#4ade80",
+      timer: 0
+    }
   };
 
   // Placeholder level definitions read by the level loader
@@ -185,6 +196,7 @@
           landed: false,
           landedSurface: null,
           lastLandingSpeed: 0,
+          hitCooldown: 0,
           aboard: 0,
           capacity: 3
         },
@@ -224,8 +236,8 @@
       { id: "start", label: "Start Mission", x: 370, y: 322, w: 220, h: 48, primary: true }
     ],
     playing: [
-      { id: "level-0", label: "L1", x: 590, y: 8, w: 36, h: 26, levelIndex: 0 },
-      { id: "level-1", label: "L2", x: 632, y: 8, w: 36, h: 26, levelIndex: 1 }
+      { id: "level-0", label: "L1", x: 752, y: 8, w: 32, h: 26, levelIndex: 0 },
+      { id: "level-1", label: "L2", x: 788, y: 8, w: 32, h: 26, levelIndex: 1 }
     ],
     paused: [
       { id: "resume", label: "Resume (Esc)", x: 370, y: 230, w: 220, h: 44, primary: true },
@@ -242,11 +254,21 @@
     ]
   };
 
+  function setMissionFeedback(text, color = "#4ade80", duration = 2.0) {
+    mission.feedback.text = text;
+    mission.feedback.color = color;
+    mission.feedback.timer = duration;
+  }
+
   function resetMission(totalSurvivors = 0) {
     mission.timer = 0;
     mission.rescued = 0;
     mission.totalSurvivors = totalSurvivors;
+    mission.hullHits = 0;
+    mission.maxHullHits = PHYSICS.MAX_HULL_HITS;
     mission.statusMessage = "";
+    mission.feedback.text = "";
+    mission.feedback.timer = 0;
   }
 
   const stateManager = {
@@ -583,6 +605,9 @@
     const drawY = heli.y;
 
     ctx.save();
+    if (heli.hitCooldown > 0 && Math.floor(heli.hitCooldown * 14) % 2 === 0) {
+      ctx.globalAlpha = 0.48;
+    }
     ctx.translate(heli.x, drawY);
     ctx.rotate(heli.angle || 0);
 
@@ -1255,18 +1280,120 @@
         surv.state = "aboard";
         surv.highlighted = false;
         heli.aboard += 1;
+        setMissionFeedback(`+1 SURVIVOR ABOARD (${heli.aboard}/${heli.capacity})`, "#fbbf24", 1.8);
       }
     }
 
     // Offload aboard survivors when landed at Rescue Base
     if (heli.landed && heli.landedSurface === "base" && heli.aboard > 0) {
+      const delivered = heli.aboard;
       for (const surv of scene.survivors) {
         if (surv.state === "aboard") {
           surv.state = "rescued";
         }
       }
-      mission.rescued += heli.aboard;
+      mission.rescued += delivered;
       heli.aboard = 0;
+
+      if (mission.rescued >= mission.totalSurvivors) {
+        stateManager.setState(GameState.WIN, {
+          message: `Rescued ${mission.rescued}/${mission.totalSurvivors} in ${formatTime(mission.timer)}  •  Hull Hits: ${mission.hullHits}/${mission.maxHullHits}`
+        });
+      } else {
+        setMissionFeedback(`+${delivered} RESCUED AT BASE!`, "#4ade80", 2.2);
+      }
+    }
+  }
+
+  function triggerHullHit(scene, reason, bounceVx, bounceVy) {
+    const heli = scene.helicopter;
+    if (heli.hitCooldown > 0) {
+      return;
+    }
+
+    mission.hullHits += 1;
+    heli.hitCooldown = PHYSICS.HIT_COOLDOWN;
+    heli.landed = false;
+    heli.landedSurface = null;
+    if (typeof bounceVx === "number") {
+      heli.vx = bounceVx;
+    }
+    if (typeof bounceVy === "number") {
+      heli.vy = bounceVy;
+    }
+
+    if (mission.hullHits >= mission.maxHullHits) {
+      stateManager.setState(GameState.LOSE, {
+        message: `${reason} (${mission.hullHits}/${mission.maxHullHits} hull hits)`
+      });
+    } else {
+      setMissionFeedback(`${reason} (${mission.hullHits}/${mission.maxHullHits} HITS)`, "#f87171", 2.0);
+    }
+  }
+
+  function getObstacleColliders(scene) {
+    const colliders = [];
+    for (const obs of scene.obstacles) {
+      const padX = obs.type === "rock" ? 10 : obs.type === "tower" ? 8 : 2;
+      const padTop = obs.type === "rock" ? 12 : 4;
+      colliders.push({
+        x: obs.x + padX,
+        y: obs.y + padTop,
+        w: Math.max(12, obs.w - padX * 2),
+        h: Math.max(12, obs.h - padTop),
+        label: obs.label || obs.type.toUpperCase()
+      });
+    }
+
+    // Rescue base hangar walls (below the safe rooftop landing deck)
+    const base = scene.rescueBase;
+    colliders.push({
+      x: base.x + 8,
+      y: base.y + 18,
+      w: base.w - 16,
+      h: base.h - 18,
+      label: "RESCUE BASE"
+    });
+    return colliders;
+  }
+
+  function resolveObstacleCollisions(scene) {
+    const heli = scene.helicopter;
+    const hbHalfW = 24;
+    const hbTop = heli.y - 14;
+    const hbBottom = heli.y + PHYSICS.SKID_OFFSET - 2;
+    const hbLeft = heli.x - hbHalfW;
+    const hbRight = heli.x + hbHalfW;
+
+    for (const box of getObstacleColliders(scene)) {
+      const overlapLeft = hbRight - box.x;
+      const overlapRight = box.x + box.w - hbLeft;
+      const overlapTop = hbBottom - box.y;
+      const overlapBottom = box.y + box.h - hbTop;
+
+      if (overlapLeft > 0 && overlapRight > 0 && overlapTop > 0 && overlapBottom > 0) {
+        const minX = Math.min(overlapLeft, overlapRight);
+        const minY = Math.min(overlapTop, overlapBottom);
+
+        if (minX < minY) {
+          if (overlapLeft < overlapRight) {
+            heli.x -= overlapLeft;
+            triggerHullHit(scene, "HULL IMPACT!", -110, Math.min(heli.vy, -30));
+          } else {
+            heli.x += overlapRight;
+            triggerHullHit(scene, "HULL IMPACT!", 110, Math.min(heli.vy, -30));
+          }
+        } else {
+          if (overlapTop < overlapBottom) {
+            heli.y -= overlapTop;
+            triggerHullHit(scene, "ROTOR / SKID IMPACT!", heli.vx * 0.5, -90);
+          } else {
+            heli.y += overlapBottom;
+            triggerHullHit(scene, "ROTOR IMPACT!", heli.vx * 0.5, 80);
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -1276,6 +1403,10 @@
     const descend = input.actions.descend;
     const moveLeft = input.actions.moveLeft;
     const moveRight = input.actions.moveRight;
+
+    if (heli.hitCooldown > 0) {
+      heli.hitCooldown = Math.max(0, heli.hitCooldown - dt);
+    }
 
     heli.thrusting = thrustUp;
     heli.rotorAngle += dt * (thrustUp ? 36 : heli.landed ? 16 : 26);
@@ -1361,15 +1492,30 @@
       for (const surface of surfaces) {
         const withinX = heli.x >= surface.x + 8 && heli.x <= surface.x + surface.w - 8;
         if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
+          const touchdownSpeed = Math.round(heli.vy);
+          const tiltOk = Math.abs(heli.angle) <= PHYSICS.SAFE_LANDING_TILT;
+          const speedOk = touchdownSpeed <= PHYSICS.SAFE_LANDING_SPEED;
+
           heli.y = surface.y - PHYSICS.SKID_OFFSET;
-          heli.lastLandingSpeed = Math.round(heli.vy);
-          heli.vy = 0;
-          heli.vx = 0;
-          heli.landed = true;
-          heli.landedSurface = surface.type;
+          heli.lastLandingSpeed = touchdownSpeed;
+
+          if (!speedOk || !tiltOk) {
+            const reason = !speedOk ? `HARD LANDING (${touchdownSpeed} px/s)!` : "UNLEVEL LANDING!";
+            triggerHullHit(scene, reason, heli.vx * 0.4, -85);
+          } else {
+            heli.vy = 0;
+            heli.vx = 0;
+            heli.landed = true;
+            heli.landedSurface = surface.type;
+          }
           break;
         }
       }
+    }
+
+    // Check obstacle & base-wall collisions while airborne
+    if (!heli.landed && stateManager.is(GameState.PLAYING)) {
+      resolveObstacleCollisions(scene);
     }
   }
 
@@ -1383,9 +1529,14 @@
         break;
       case GameState.PLAYING:
         mission.timer += dt;
+        if (mission.feedback.timer > 0) {
+          mission.feedback.timer = Math.max(0, mission.feedback.timer - dt);
+        }
         if (levelManager.scene) {
           updateHelicopterFlight(levelManager.scene, dt);
-          updateWinchAndSurvivors(levelManager.scene, dt);
+          if (stateManager.is(GameState.PLAYING)) {
+            updateWinchAndSurvivors(levelManager.scene, dt);
+          }
         }
         break;
       case GameState.PAUSED:
@@ -1532,9 +1683,14 @@
 
     drawHelicopterSprite(scene.helicopter, t);
 
+    const heli = scene.helicopter;
+    const liveVertSpeed = heli.landed ? heli.lastLandingSpeed : Math.round(Math.max(0, heli.vy));
+    const speedColor = liveVertSpeed > PHYSICS.SAFE_LANDING_SPEED ? "#ef4444" : liveVertSpeed > 85 ? "#fbbf24" : "#4ade80";
+    const hullColor = mission.hullHits >= 2 ? "#ef4444" : mission.hullHits === 1 ? "#fbbf24" : "#4ade80";
+
     // Top bar
     ctx.save();
-    ctx.fillStyle = "rgba(11, 19, 32, 0.84)";
+    ctx.fillStyle = "rgba(11, 19, 32, 0.86)";
     ctx.fillRect(0, 0, CANVAS_WIDTH, 42);
     ctx.strokeStyle = "#2a3f5f";
     ctx.lineWidth = 1;
@@ -1544,17 +1700,25 @@
     ctx.stroke();
 
     ctx.fillStyle = "#f8fafc";
-    ctx.font = "600 14px system-ui, sans-serif";
+    ctx.font = "bold 13px system-ui, sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText(scene.name.toUpperCase(), 18, 26);
+    ctx.fillText(scene.name.toUpperCase(), 14, 26);
 
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#f59e0b";
-    ctx.fillText(
-      `ABOARD: ${scene.helicopter.aboard}/${scene.helicopter.capacity}  •  RESCUED: ${mission.rescued}/${mission.totalSurvivors}  •  ${formatTime(mission.timer)}`,
-      415,
-      26
-    );
+    ctx.font = "600 12px monospace";
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText(`ABOARD:${heli.aboard}/${heli.capacity}`, 238, 26);
+
+    ctx.fillStyle = "#4ade80";
+    ctx.fillText(`RESCUED:${mission.rescued}/${mission.totalSurvivors}`, 328, 26);
+
+    ctx.fillStyle = speedColor;
+    ctx.fillText(`L.SPD:${String(liveVertSpeed).padStart(3, " ")}`, 432, 26);
+
+    ctx.fillStyle = hullColor;
+    ctx.fillText(`HULL:${mission.hullHits}/${mission.maxHullHits}`, 520, 26);
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(`${formatTime(mission.timer)}`, 604, 26);
 
     for (const btn of uiButtons.playing) {
       drawButton(btn);
@@ -1562,20 +1726,24 @@
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#94a3b8";
-    ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText("1/2: Level  •  Esc: Pause  •  R: Restart", CANVAS_WIDTH - 16, 26);
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText("Esc: Pause • R: Reset", CANVAS_WIDTH - 14, 26);
 
-    // Contextual landed / winch prompt
-    const heli = scene.helicopter;
-    if (heli.landed) {
+    // Contextual landed / winch prompt or feedback banner
+    if (mission.feedback.timer > 0 && mission.feedback.text) {
+      ctx.textAlign = "center";
+      ctx.font = "bold 14px system-ui, sans-serif";
+      ctx.fillStyle = mission.feedback.color;
+      ctx.fillText(mission.feedback.text, CANVAS_WIDTH / 2, 66);
+    } else if (heli.landed) {
       const anyExtractable = scene.survivors.some((s) => s.highlighted);
       let prompt = "";
       if (winchingSurv) {
         prompt = "WINCHING SURVIVOR ABOARD...";
       } else if (anyExtractable) {
-        prompt = "LANDED — Press E or Click a Survivor to Winch";
+        prompt = "LANDED SAFELY — Press E or Click a Survivor to Winch";
       } else if (heli.aboard > 0 && heli.landedSurface !== "base") {
-        prompt = "Hold W / Up / Left Mouse to Lift Off — Return to Rescue Base";
+        prompt = "Survivor Aboard — Fly Back to Rescue Base Rooftop Pad";
       }
       if (prompt) {
         ctx.textAlign = "center";
