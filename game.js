@@ -243,7 +243,8 @@
     ],
     playing: [
       { id: "level-0", label: "L1", x: 746, y: 12, w: 32, h: 26, levelIndex: 0 },
-      { id: "level-1", label: "L2", x: 782, y: 12, w: 32, h: 26, levelIndex: 1 }
+      { id: "level-1", label: "L2", x: 782, y: 12, w: 32, h: 26, levelIndex: 1 },
+      { id: "restart", label: "Restart", x: 818, y: 12, w: 62, h: 26 }
     ],
     paused: [
       { id: "resume", label: "Resume (Esc)", x: 370, y: 230, w: 220, h: 44, primary: true },
@@ -251,12 +252,13 @@
       { id: "menu", label: "Main Menu (M)", x: 370, y: 346, w: 220, h: 44, primary: false }
     ],
     win: [
-      { id: "restart", label: "Play Again (R)", x: 370, y: 285, w: 220, h: 46, primary: true },
-      { id: "menu", label: "Main Menu (M)", x: 370, y: 345, w: 220, h: 44, primary: false }
+      { id: "next", label: "Next Level", x: 370, y: 278, w: 220, h: 42, primary: true },
+      { id: "restart", label: "Restart (R)", x: 370, y: 328, w: 220, h: 40, primary: false },
+      { id: "menu", label: "Main Menu (M)", x: 370, y: 376, w: 220, h: 38, primary: false }
     ],
     lose: [
-      { id: "restart", label: "Retry Mission (R)", x: 370, y: 285, w: 220, h: 46, primary: true },
-      { id: "menu", label: "Main Menu (M)", x: 370, y: 345, w: 220, h: 44, primary: false }
+      { id: "restart", label: "Restart (R)", x: 370, y: 292, w: 220, h: 44, primary: true },
+      { id: "menu", label: "Main Menu (M)", x: 370, y: 348, w: 220, h: 42, primary: false }
     ]
   };
 
@@ -323,6 +325,7 @@
     },
 
     restart() {
+      input.mouse.downForThrust = false;
       this.setState(GameState.PLAYING, { reset: true, force: true });
     },
 
@@ -376,6 +379,11 @@
         break;
       case "resume":
         stateManager.setState(GameState.PLAYING);
+        break;
+      case "next":
+        input.mouse.downForThrust = false;
+        levelManager.next();
+        stateManager.setState(GameState.PLAYING, { reset: true, force: true });
         break;
       case "restart":
         stateManager.restart();
@@ -1930,25 +1938,58 @@
     drawHUD(scene, objStatus);
   }
 
-  function drawModalOverlay({ title, titleColor, subtitle, buttons }) {
+  function drawModalOverlay({ title, titleColor, subtitle, stats, buttons }) {
     ctx.save();
-    ctx.fillStyle = "rgba(5, 10, 18, 0.72)";
+    ctx.fillStyle = "rgba(5, 10, 18, 0.74)";
     ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
-    ctx.fillStyle = "rgba(15, 23, 42, 0.94)";
+    const boxX = 240;
+    const boxY = 92;
+    const boxW = 480;
+    const boxH = 344;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.96)";
     ctx.strokeStyle = titleColor;
     ctx.lineWidth = 2;
-    ctx.fillRect(260, 110, 440, 315);
-    ctx.strokeRect(260, 110, 440, 315);
+    drawRoundedRectPath(boxX, boxY, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
 
     ctx.textAlign = "center";
     ctx.fillStyle = titleColor;
     ctx.font = "bold 28px system-ui, sans-serif";
-    ctx.fillText(title, CANVAS_WIDTH / 2, 165);
+    ctx.fillText(title, CANVAS_WIDTH / 2, 138);
 
     ctx.fillStyle = "#cbd5e1";
-    ctx.font = "15px system-ui, sans-serif";
-    ctx.fillText(subtitle, CANVAS_WIDTH / 2, 200);
+    ctx.font = "14px system-ui, sans-serif";
+    ctx.fillText(subtitle, CANVAS_WIDTH / 2, 170);
+
+    if (stats && stats.length > 0) {
+      const cardW = 136;
+      const gap = 10;
+      const totalW = stats.length * cardW + (stats.length - 1) * gap;
+      const startX = (CANVAS_WIDTH - totalW) / 2;
+      const cardY = 194;
+      const cardH = 52;
+
+      stats.forEach((stat, idx) => {
+        const cx = startX + idx * (cardW + gap);
+        ctx.fillStyle = "rgba(30, 41, 59, 0.85)";
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1;
+        drawRoundedRectPath(cx, cardY, cardW, cardH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "bold 10px monospace";
+        ctx.fillText(stat.label, cx + cardW / 2, cardY + 18);
+
+        ctx.fillStyle = stat.color || "#f8fafc";
+        ctx.font = "bold 16px monospace";
+        ctx.fillText(stat.value, cx + cardW / 2, cardY + 39);
+      });
+    }
 
     for (const btn of buttons) {
       drawButton(btn);
@@ -2129,24 +2170,45 @@
           buttons: uiButtons.paused
         });
         break;
-      case GameState.WIN:
+      case GameState.WIN: {
         drawPlayingScene();
+        const scene = levelManager.scene;
+        const parTime = scene ? scene.parTime : 60;
+        const rating =
+          mission.hullHits === 0 && mission.timer <= parTime
+            ? "★★★ PERFECT RESCUE"
+            : mission.hullHits <= 1
+              ? "★★☆ MISSION CLEARED"
+              : "★☆☆ SAFE EXTRACTION";
         drawModalOverlay({
           title: "MISSION COMPLETE",
           titleColor: "#22c55e",
-          subtitle: mission.statusMessage || `All survivors rescued in ${formatTime(mission.timer)}`,
+          subtitle: `${scene ? scene.name : "Mission"}  •  ${rating}`,
+          stats: [
+            { label: "RESCUED", value: `${mission.rescued}/${mission.totalSurvivors}`, color: "#4ade80" },
+            { label: "CLEAR TIME", value: formatTime(mission.timer), color: "#fbbf24" },
+            { label: "HULL HITS", value: `${mission.hullHits}/${mission.maxHullHits}`, color: mission.hullHits === 0 ? "#4ade80" : "#fbbf24" }
+          ],
           buttons: uiButtons.win
         });
         break;
-      case GameState.LOSE:
+      }
+      case GameState.LOSE: {
         drawPlayingScene();
+        const scene = levelManager.scene;
         drawModalOverlay({
           title: "MISSION FAILED",
           titleColor: "#ef4444",
-          subtitle: mission.statusMessage || `Time elapsed: ${formatTime(mission.timer)}`,
+          subtitle: mission.statusMessage || `${scene ? scene.name : "Mission"} — Hull integrity lost`,
+          stats: [
+            { label: "RESCUED", value: `${mission.rescued}/${mission.totalSurvivors}`, color: "#cbd5e1" },
+            { label: "ELAPSED", value: formatTime(mission.timer), color: "#fbbf24" },
+            { label: "HULL HITS", value: `${mission.hullHits}/${mission.maxHullHits}`, color: "#ef4444" }
+          ],
           buttons: uiButtons.lose
         });
         break;
+      }
       default:
         break;
     }
