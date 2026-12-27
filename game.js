@@ -103,6 +103,8 @@
       id: 1,
       name: "Level 1: Tutorial",
       subtitle: "Calm skies • Clear approach • 2 survivors",
+      objectiveText: "Land gently at PAD 1, winch 2 survivors, and return to Rescue Base.",
+      parTime: 45,
       theme: {
         skyTop: "#0d1b2e",
         skyBottom: "#1d3a5c",
@@ -134,6 +136,8 @@
       id: 2,
       name: "Level 2: Official Challenge",
       subtitle: "Dusk skyline • Tower & rooftop pads • 3 survivors",
+      objectiveText: "Extract 3 survivors from elevated rooftop pads and return to Rescue Base.",
+      parTime: 65,
       theme: {
         skyTop: "#1a1333",
         skyBottom: "#4a2c40",
@@ -181,6 +185,8 @@
         id: data.id,
         name: data.name,
         subtitle: data.subtitle,
+        objectiveText: data.objectiveText,
+        parTime: data.parTime || 60,
         theme: { ...data.theme },
         wind: { ...data.wind },
         helicopter: {
@@ -236,8 +242,8 @@
       { id: "start", label: "Start Mission", x: 370, y: 322, w: 220, h: 48, primary: true }
     ],
     playing: [
-      { id: "level-0", label: "L1", x: 752, y: 8, w: 32, h: 26, levelIndex: 0 },
-      { id: "level-1", label: "L2", x: 788, y: 8, w: 32, h: 26, levelIndex: 1 }
+      { id: "level-0", label: "L1", x: 746, y: 12, w: 32, h: 26, levelIndex: 0 },
+      { id: "level-1", label: "L2", x: 782, y: 12, w: 32, h: 26, levelIndex: 1 }
     ],
     paused: [
       { id: "resume", label: "Resume (Esc)", x: 370, y: 230, w: 220, h: 44, primary: true },
@@ -1534,7 +1540,7 @@
     // Keep within screen boundaries
     const minX = 34;
     const maxX = CANVAS_WIDTH - 34;
-    const minY = 62;
+    const minY = 70;
     if (heli.x < minX) {
       heli.x = minX;
       heli.vx = Math.max(0, heli.vx);
@@ -1672,17 +1678,210 @@
     ctx.font = "600 15px system-ui, sans-serif";
     ctx.fillText("G0984  •  Emergency  •  Land Safely & Extract Survivors", CANVAS_WIDTH / 2, 202);
 
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#cbd5e1";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
       `Selected: ${currentDef.name} — ${currentDef.subtitle}`,
       CANVAS_WIDTH / 2,
-      240
+      232
     );
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText(`Objective: ${currentDef.objectiveText}`, CANVAS_WIDTH / 2, 250);
 
     for (const btn of uiButtons.menu) {
       drawButton(btn);
     }
+    ctx.restore();
+  }
+
+  function getObjectiveStatus(scene) {
+    const waitingCount = scene.survivors.filter(
+      (s) => s.state === "waiting" || s.state === "winching"
+    ).length;
+    const extractedCount = mission.totalSurvivors - waitingCount;
+    const aboardCount = scene.helicopter.aboard;
+    const rescuedCount = mission.rescued;
+
+    let directive = scene.objectiveText;
+    if (rescuedCount >= mission.totalSurvivors) {
+      directive = "All survivors rescued safely!";
+    } else if (aboardCount > 0 && (waitingCount === 0 || aboardCount >= scene.helicopter.capacity)) {
+      directive = `Return ${aboardCount} survivor${aboardCount > 1 ? "s" : ""} to Rescue Base`;
+    } else if (waitingCount > 0) {
+      directive = `Extract survivors (${waitingCount} waiting)${aboardCount > 0 ? " or return to Base" : ""}`;
+    }
+
+    return {
+      waitingCount,
+      extractedCount,
+      aboardCount,
+      rescuedCount,
+      directive,
+      step1Done: waitingCount === 0,
+      step2Done: rescuedCount >= mission.totalSurvivors
+    };
+  }
+
+  function drawHudCard(x, y, w, h) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 1;
+    drawRoundedRectPath(x, y, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function drawHUD(scene, objStatus) {
+    const heli = scene.helicopter;
+    const winchingSurv = getActiveWinchSurvivor(scene);
+
+    // Live vertical descent speed (or last touchdown speed when landed)
+    const liveSpeed = heli.landed ? heli.lastLandingSpeed : Math.round(Math.max(0, heli.vy));
+    const speedRatio = clamp(liveSpeed / 180, 0, 1);
+    const speedColor =
+      liveSpeed > PHYSICS.SAFE_LANDING_SPEED
+        ? "#ef4444"
+        : liveSpeed > 85
+          ? "#fbbf24"
+          : "#4ade80";
+    const hullColor =
+      mission.hullHits >= 2 ? "#ef4444" : mission.hullHits === 1 ? "#fbbf24" : "#4ade80";
+
+    ctx.save();
+
+    // Top HUD bar background
+    ctx.fillStyle = "rgba(9, 16, 29, 0.92)";
+    ctx.fillRect(0, 0, CANVAS_WIDTH, 50);
+    ctx.strokeStyle = "#2a3f5f";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 50);
+    ctx.lineTo(CANVAS_WIDTH, 50);
+    ctx.stroke();
+
+    // 1. Level & Objective Summary Card (x: 10..214)
+    drawHudCard(10, 6, 204, 38);
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillText(scene.name.toUpperCase(), 18, 21);
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText(
+      `OBJ: ${objStatus.step1Done ? "✓" : "•"} Extract ${objStatus.extractedCount}/${mission.totalSurvivors}  ${objStatus.step2Done ? "✓" : "•"} Base ${objStatus.rescuedCount}/${mission.totalSurvivors}`,
+      18,
+      37
+    );
+
+    // 2. Survivors Aboard & Rescued Card (x: 220..362)
+    drawHudCard(220, 6, 142, 38);
+    ctx.font = "bold 11px monospace";
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillText(`ABOARD : ${heli.aboard}/${heli.capacity}`, 228, 20);
+    // Capacity seat pips
+    for (let i = 0; i < heli.capacity; i += 1) {
+      ctx.fillStyle = i < heli.aboard ? "#fbbf24" : "#334155";
+      ctx.fillRect(322 + i * 11, 12, 8, 8);
+    }
+    ctx.fillStyle = "#4ade80";
+    ctx.fillText(`RESCUED: ${mission.rescued}/${mission.totalSurvivors}`, 228, 37);
+
+    // 3. Landing Speed Card (x: 368..508)
+    drawHudCard(368, 6, 140, 38);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText("LANDING SPD", 376, 19);
+    ctx.textAlign = "right";
+    ctx.fillStyle = speedColor;
+    ctx.font = "bold 12px monospace";
+    ctx.fillText(`${liveSpeed} px/s`, 500, 20);
+
+    // Speed gauge bar with safe limit tick at 125/180
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(376, 28, 124, 8);
+    ctx.fillStyle = speedColor;
+    ctx.fillRect(376, 28, 124 * speedRatio, 8);
+    const safeTickX = 376 + 124 * (PHYSICS.SAFE_LANDING_SPEED / 180);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(safeTickX - 1, 26, 2, 12);
+
+    // 4. Hull Hits Card (x: 514..634)
+    ctx.textAlign = "left";
+    drawHudCard(514, 6, 120, 38);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText("HULL HITS", 522, 19);
+    ctx.textAlign = "right";
+    ctx.fillStyle = hullColor;
+    ctx.font = "bold 12px monospace";
+    ctx.fillText(`${mission.hullHits}/${mission.maxHullHits}`, 626, 20);
+
+    for (let i = 0; i < mission.maxHullHits; i += 1) {
+      const damaged = i < mission.hullHits;
+      ctx.fillStyle = damaged ? "#ef4444" : "#22c55e";
+      ctx.fillRect(522 + i * 35, 28, 30, 8);
+    }
+
+    // 5. Timer Card (x: 642..738)
+    ctx.textAlign = "left";
+    drawHudCard(642, 6, 96, 38);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText("TIMER", 650, 19);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 13px monospace";
+    ctx.fillText(formatTime(mission.timer), 650, 36);
+
+    // 6. Level Switch Buttons & Shortcut Hints (x: 746..950)
+    for (const btn of uiButtons.playing) {
+      drawButton(btn);
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("Esc: Pause", 948, 20);
+    ctx.fillText("R: Restart", 948, 36);
+
+    // Active Objective Banner below HUD bar
+    ctx.textAlign = "left";
+    ctx.font = "600 12px system-ui, sans-serif";
+    const objLabel = `OBJECTIVE: ${objStatus.directive}`;
+    const objWidth = Math.min(460, ctx.measureText(objLabel).width + 24);
+    ctx.fillStyle = "rgba(9, 16, 29, 0.78)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.lineWidth = 1;
+    drawRoundedRectPath(10, 56, objWidth, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(objLabel, 22, 72);
+
+    // Contextual landed / winch prompt or feedback banner
+    if (mission.feedback.timer > 0 && mission.feedback.text) {
+      ctx.textAlign = "center";
+      ctx.font = "bold 14px system-ui, sans-serif";
+      ctx.fillStyle = mission.feedback.color;
+      ctx.fillText(mission.feedback.text, CANVAS_WIDTH / 2, 98);
+    } else if (heli.landed) {
+      const anyExtractable = scene.survivors.some((s) => s.highlighted);
+      let prompt = "";
+      if (winchingSurv) {
+        prompt = "WINCHING SURVIVOR ABOARD...";
+      } else if (anyExtractable) {
+        prompt = "LANDED SAFELY — Press E or Click a Survivor to Winch";
+      } else if (heli.aboard > 0 && heli.landedSurface !== "base") {
+        prompt = "Survivor Aboard — Fly Back to Rescue Base Rooftop Pad";
+      }
+      if (prompt) {
+        ctx.textAlign = "center";
+        ctx.font = "bold 13px system-ui, sans-serif";
+        ctx.fillStyle = "#4ade80";
+        ctx.fillText(prompt, CANVAS_WIDTH / 2, 98);
+      }
+    }
+
     ctx.restore();
   }
 
@@ -1727,76 +1926,8 @@
 
     drawHelicopterSprite(scene.helicopter, t);
 
-    const heli = scene.helicopter;
-    const liveVertSpeed = heli.landed ? heli.lastLandingSpeed : Math.round(Math.max(0, heli.vy));
-    const speedColor = liveVertSpeed > PHYSICS.SAFE_LANDING_SPEED ? "#ef4444" : liveVertSpeed > 85 ? "#fbbf24" : "#4ade80";
-    const hullColor = mission.hullHits >= 2 ? "#ef4444" : mission.hullHits === 1 ? "#fbbf24" : "#4ade80";
-
-    // Top bar
-    ctx.save();
-    ctx.fillStyle = "rgba(11, 19, 32, 0.86)";
-    ctx.fillRect(0, 0, CANVAS_WIDTH, 42);
-    ctx.strokeStyle = "#2a3f5f";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, 42);
-    ctx.lineTo(CANVAS_WIDTH, 42);
-    ctx.stroke();
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 13px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText(scene.name.toUpperCase(), 14, 26);
-
-    ctx.font = "600 12px monospace";
-    ctx.fillStyle = "#fbbf24";
-    ctx.fillText(`ABOARD:${heli.aboard}/${heli.capacity}`, 238, 26);
-
-    ctx.fillStyle = "#4ade80";
-    ctx.fillText(`RESCUED:${mission.rescued}/${mission.totalSurvivors}`, 328, 26);
-
-    ctx.fillStyle = speedColor;
-    ctx.fillText(`L.SPD:${String(liveVertSpeed).padStart(3, " ")}`, 432, 26);
-
-    ctx.fillStyle = hullColor;
-    ctx.fillText(`HULL:${mission.hullHits}/${mission.maxHullHits}`, 520, 26);
-
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillText(`${formatTime(mission.timer)}`, 604, 26);
-
-    for (const btn of uiButtons.playing) {
-      drawButton(btn);
-    }
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "12px system-ui, sans-serif";
-    ctx.fillText("Esc: Pause • R: Reset", CANVAS_WIDTH - 14, 26);
-
-    // Contextual landed / winch prompt or feedback banner
-    if (mission.feedback.timer > 0 && mission.feedback.text) {
-      ctx.textAlign = "center";
-      ctx.font = "bold 14px system-ui, sans-serif";
-      ctx.fillStyle = mission.feedback.color;
-      ctx.fillText(mission.feedback.text, CANVAS_WIDTH / 2, 66);
-    } else if (heli.landed) {
-      const anyExtractable = scene.survivors.some((s) => s.highlighted);
-      let prompt = "";
-      if (winchingSurv) {
-        prompt = "WINCHING SURVIVOR ABOARD...";
-      } else if (anyExtractable) {
-        prompt = "LANDED SAFELY — Press E or Click a Survivor to Winch";
-      } else if (heli.aboard > 0 && heli.landedSurface !== "base") {
-        prompt = "Survivor Aboard — Fly Back to Rescue Base Rooftop Pad";
-      }
-      if (prompt) {
-        ctx.textAlign = "center";
-        ctx.font = "bold 13px system-ui, sans-serif";
-        ctx.fillStyle = "#4ade80";
-        ctx.fillText(prompt, CANVAS_WIDTH / 2, 66);
-      }
-    }
-    ctx.restore();
+    const objStatus = getObjectiveStatus(scene);
+    drawHUD(scene, objStatus);
   }
 
   function drawModalOverlay({ title, titleColor, subtitle, buttons }) {
