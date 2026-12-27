@@ -39,12 +39,11 @@ body {
   width: min(100%, calc((100vh - 24px) * (16 / 9)));
   height: auto;
   aspect-ratio: 16 / 9;
-  max-width: 960px;
-  max-height: 540px;
   display: block;
   background-color: #0f1b2d;
   border: 2px solid var(--frame-border);
   border-radius: 6px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   cursor: crosshair;
+  touch-action: none;
 }
