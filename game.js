@@ -15,16 +15,41 @@
 
   const VALID_STATES = new Set(Object.values(GameState));
 
+  const PREVENT_DEFAULT_CODES = new Set([
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Space"
+  ]);
+
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
 
   const input = {
     keys: new Set(),
+    justPressed: new Set(),
     mouse: {
       x: CANVAS_WIDTH / 2,
       y: CANVAS_HEIGHT / 2,
-      down: false
+      rawClientX: 0,
+      rawClientY: 0,
+      inside: false,
+      down: false,
+      justClicked: false,
+      lastClick: null
+    },
+    actions: {
+      thrustUp: false,
+      descend: false,
+      moveLeft: false,
+      moveRight: false,
+      winch: false
     }
+  };
+
+  const debugConfig = {
+    showOverlay: true
   };
 
   const loopMetrics = {
@@ -122,13 +147,27 @@
     }
   };
 
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
   function getCanvasCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = CANVAS_WIDTH / rect.width;
-    const scaleY = CANVAS_HEIGHT / rect.height;
+    const contentWidth = canvas.clientWidth || rect.width;
+    const contentHeight = canvas.clientHeight || rect.height;
+    const offsetX = clientX - rect.left - canvas.clientLeft;
+    const offsetY = clientY - rect.top - canvas.clientTop;
+    const scaleX = CANVAS_WIDTH / contentWidth;
+    const scaleY = CANVAS_HEIGHT / contentHeight;
+
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY
+      x: clamp(offsetX * scaleX, 0, CANVAS_WIDTH),
+      y: clamp(offsetY * scaleY, 0, CANVAS_HEIGHT),
+      inside:
+        offsetX >= 0 &&
+        offsetX <= contentWidth &&
+        offsetY >= 0 &&
+        offsetY <= contentHeight
     };
   }
 
@@ -168,8 +207,43 @@
     }
   }
 
+  function updateInputActions() {
+    const k = input.keys;
+    input.actions.thrustUp = k.has("KeyW") || k.has("ArrowUp") || input.mouse.down;
+    input.actions.descend = k.has("KeyS") || k.has("ArrowDown");
+    input.actions.moveLeft = k.has("KeyA") || k.has("ArrowLeft");
+    input.actions.moveRight = k.has("KeyD") || k.has("ArrowRight");
+    input.actions.winch = k.has("KeyE");
+  }
+
+  function clearFrameInputEdges() {
+    input.justPressed.clear();
+    input.mouse.justClicked = false;
+  }
+
+  function clearHeldInputs() {
+    input.keys.clear();
+    input.justPressed.clear();
+    input.mouse.down = false;
+    input.mouse.justClicked = false;
+    updateInputActions();
+  }
+
   function handleKeyDown(e) {
+    if (PREVENT_DEFAULT_CODES.has(e.code)) {
+      e.preventDefault();
+    }
+
+    if (!input.keys.has(e.code)) {
+      input.justPressed.add(e.code);
+    }
     input.keys.add(e.code);
+
+    if (e.code === "F3" || e.code === "Backquote") {
+      e.preventDefault();
+      debugConfig.showOverlay = !debugConfig.showOverlay;
+      return;
+    }
 
     if (e.code === "Escape") {
       if (stateManager.is(GameState.PLAYING) || stateManager.is(GameState.PAUSED)) {
@@ -212,6 +286,16 @@
     }
   }
 
+  function updateMouseFromEvent(e) {
+    input.mouse.rawClientX = Math.round(e.clientX);
+    input.mouse.rawClientY = Math.round(e.clientY);
+    const pos = getCanvasCoords(e.clientX, e.clientY);
+    input.mouse.x = pos.x;
+    input.mouse.y = pos.y;
+    input.mouse.inside = pos.inside;
+    return pos;
+  }
+
   function bindEvents() {
     window.addEventListener("keydown", handleKeyDown);
 
@@ -219,18 +303,23 @@
       input.keys.delete(e.code);
     });
 
-    canvas.addEventListener("mousemove", (e) => {
-      const pos = getCanvasCoords(e.clientX, e.clientY);
-      input.mouse.x = pos.x;
-      input.mouse.y = pos.y;
+    window.addEventListener("mousemove", (e) => {
+      updateMouseFromEvent(e);
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      input.mouse.inside = false;
     });
 
     canvas.addEventListener("mousedown", (e) => {
       if (e.button === 0) {
-        const pos = getCanvasCoords(e.clientX, e.clientY);
-        input.mouse.x = pos.x;
-        input.mouse.y = pos.y;
+        const pos = updateMouseFromEvent(e);
         input.mouse.down = true;
+        input.mouse.justClicked = true;
+        input.mouse.lastClick = {
+          x: Math.round(pos.x),
+          y: Math.round(pos.y)
+        };
         handleCanvasClick(pos.x, pos.y);
       }
     });
@@ -241,8 +330,12 @@
       }
     });
 
+    window.addEventListener("blur", clearHeldInputs);
+
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        clearHeldInputs();
+      } else {
         loopMetrics.lastTimestamp = 0;
       }
     });
@@ -251,6 +344,7 @@
   function update(dt) {
     loopMetrics.totalTime += dt;
     stateManager.stateTime += dt;
+    updateInputActions();
 
     switch (stateManager.current) {
       case GameState.MENU:
@@ -265,6 +359,8 @@
       default:
         break;
     }
+
+    clearFrameInputEdges();
   }
 
   function formatTime(seconds) {
@@ -298,7 +394,7 @@
   }
 
   function drawButton(btn) {
-    const hovered = isPointInRect(input.mouse.x, input.mouse.y, btn);
+    const hovered = input.mouse.inside && isPointInRect(input.mouse.x, input.mouse.y, btn);
     ctx.save();
     ctx.fillStyle = btn.primary
       ? (hovered ? "#fbbf24" : "#f59e0b")
@@ -346,7 +442,6 @@
 
   function drawPlayingScene() {
     ctx.save();
-    // Minimal mission bar placeholder to visualize live delta-time loop
     ctx.fillStyle = "rgba(11, 19, 32, 0.78)";
     ctx.fillRect(0, 0, CANVAS_WIDTH, 42);
     ctx.strokeStyle = "#2a3f5f";
@@ -372,7 +467,7 @@
     ctx.textAlign = "center";
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "15px system-ui, sans-serif";
-    ctx.fillText("Active Mission Loop Running — Esc: Pause  |  R: Restart", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+    ctx.fillText("Move mouse or press W A S D / Arrows / E  •  Esc: Pause  |  R: Restart", CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 20);
     ctx.restore();
   }
 
@@ -399,6 +494,131 @@
     for (const btn of buttons) {
       drawButton(btn);
     }
+    ctx.restore();
+  }
+
+  function drawPointerReticle() {
+    if (!input.mouse.inside) {
+      return;
+    }
+
+    const x = Math.round(input.mouse.x);
+    const y = Math.round(input.mouse.y);
+
+    ctx.save();
+    ctx.strokeStyle = input.mouse.down ? "#22c55e" : "#38bdf8";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, input.mouse.down ? 9 : 7, 0, Math.PI * 2);
+    ctx.moveTo(x - 12, y);
+    ctx.lineTo(x + 12, y);
+    ctx.moveTo(x, y - 12);
+    ctx.lineTo(x, y + 12);
+    ctx.stroke();
+
+    const label = `(${x}, ${y})`;
+    ctx.font = "11px monospace";
+    const textW = ctx.measureText(label).width;
+    const tagX = x + 14 + textW > CANVAS_WIDTH - 6 ? x - textW - 18 : x + 12;
+    const tagY = y - 14 < 12 ? y + 18 : y - 10;
+
+    ctx.fillStyle = "rgba(11, 19, 32, 0.85)";
+    ctx.fillRect(tagX - 3, tagY - 10, textW + 6, 14);
+    ctx.fillStyle = input.mouse.down ? "#4ade80" : "#7dd3fc";
+    ctx.textAlign = "left";
+    ctx.fillText(label, tagX, tagY + 1);
+    ctx.restore();
+  }
+
+  function drawDebugOverlay() {
+    if (!debugConfig.showOverlay) {
+      return;
+    }
+
+    const boxX = 16;
+    const boxY = 438;
+    const boxW = 928;
+    const boxH = 88;
+
+    const heldKeys = Array.from(input.keys);
+    const keyListText = heldKeys.length > 0 ? heldKeys.join(", ") : "None";
+    const truncatedKeys = keyListText.length > 34 ? `${keyListText.slice(0, 31)}...` : keyListText;
+
+    const lastClickText = input.mouse.lastClick
+      ? `(${input.mouse.lastClick.x}, ${input.mouse.lastClick.y})`
+      : "None";
+
+    const activeActions = [];
+    if (input.actions.thrustUp) activeActions.push("THRUST");
+    if (input.actions.descend) activeActions.push("DESCEND");
+    if (input.actions.moveLeft) activeActions.push("LEFT");
+    if (input.actions.moveRight) activeActions.push("RIGHT");
+    if (input.actions.winch) activeActions.push("WINCH");
+
+    ctx.save();
+    ctx.fillStyle = "rgba(8, 15, 28, 0.88)";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    // Header
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "bold 11px monospace";
+    ctx.textAlign = "left";
+    ctx.fillText("INPUT DEBUG OVERLAY (F3 / ` to toggle)", boxX + 12, boxY + 17);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(`STATE: ${stateManager.current.toUpperCase()}`, boxX + boxW - 12, boxY + 17);
+
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(boxX + 10, boxY + 24);
+    ctx.lineTo(boxX + boxW - 10, boxY + 24);
+    ctx.stroke();
+
+    // Column 1: Pointer & Canvas Coords
+    ctx.textAlign = "left";
+    ctx.font = "12px monospace";
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(
+      `Canvas Pointer : (${Math.round(input.mouse.x)}, ${Math.round(input.mouse.y)}) ${input.mouse.inside ? "[IN]" : "[OUT]"}`,
+      boxX + 12,
+      boxY + 44
+    );
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(
+      `Client Pointer : (${input.mouse.rawClientX}, ${input.mouse.rawClientY})`,
+      boxX + 12,
+      boxY + 62
+    );
+    ctx.fillStyle = input.mouse.down ? "#4ade80" : "#cbd5e1";
+    ctx.fillText(
+      `Mouse Left Btn : ${input.mouse.down ? "DOWN" : "UP"}  | Last Click: ${lastClickText}`,
+      boxX + 12,
+      boxY + 80
+    );
+
+    // Column 2: Keyboard & Actions
+    const col2X = boxX + 390;
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(`Held Keys (${heldKeys.length}): ${truncatedKeys}`, col2X, boxY + 44);
+
+    ctx.fillStyle = activeActions.length > 0 ? "#fbbf24" : "#94a3b8";
+    ctx.fillText(
+      `Controls Active: ${activeActions.length > 0 ? activeActions.join(" + ") : "IDLE"}`,
+      col2X,
+      boxY + 62
+    );
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(
+      `Lean Target X  : ${Math.round(input.mouse.x)} / ${CANVAS_WIDTH}`,
+      col2X,
+      boxY + 80
+    );
+
     ctx.restore();
   }
 
@@ -442,6 +662,9 @@
       default:
         break;
     }
+
+    drawDebugOverlay();
+    drawPointerReticle();
   }
 
   function gameLoop(timestamp) {
@@ -467,11 +690,11 @@
     bindEvents();
     loopMetrics.rafId = requestAnimationFrame(gameLoop);
 
-    // Expose state manager for step-by-step verification and future modules
     window.HelicopterRescue = {
       GameState,
       getState: () => stateManager.current,
-      setState: (next, opts) => stateManager.setState(next, opts)
+      setState: (next, opts) => stateManager.setState(next, opts),
+      getInput: () => input
     };
   }
 
