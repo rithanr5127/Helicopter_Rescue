@@ -29,6 +29,7 @@
   const input = {
     keys: new Set(),
     justPressed: new Set(),
+    useMouseSteer: false,
     mouse: {
       x: CANVAS_WIDTH / 2,
       y: CANVAS_HEIGHT / 2,
@@ -36,6 +37,7 @@
       rawClientY: 0,
       inside: false,
       down: false,
+      downForThrust: false,
       justClicked: false,
       lastClick: null
     },
@@ -47,6 +49,23 @@
       winch: false
     }
   };
+
+  const PHYSICS = Object.freeze({
+    GRAVITY: 240,
+    THRUST_ACCEL: 490,
+    DESCEND_ACCEL: 110,
+    HORIZONTAL_ACCEL: 340,
+    AIR_DRAG_X: 1.6,
+    AIR_DRAG_Y: 1.35,
+    MAX_FALL_SPEED: 220,
+    MAX_RISE_SPEED: 210,
+    MAX_HORIZONTAL_SPEED: 230,
+    MAX_TILT: 0.38,
+    SKID_OFFSET: 16,
+    WINCH_RANGE_X: 115,
+    WINCH_RANGE_Y: 56,
+    WINCH_DURATION: 0.45
+  });
 
   const debugConfig = {
     showOverlay: false
@@ -62,6 +81,8 @@
 
   const mission = {
     timer: 0,
+    rescued: 0,
+    totalSurvivors: 0,
     statusMessage: ""
   };
 
@@ -160,18 +181,26 @@
           vy: 0,
           angle: data.spawn.angle || 0,
           rotorAngle: 0,
-          thrusting: true,
+          thrusting: false,
           landed: false,
+          landedSurface: null,
+          lastLandingSpeed: 0,
           aboard: 0,
           capacity: 3
         },
         rescueBase: { ...data.rescueBase },
         landingPads: data.landingPads.map((pad) => ({ ...pad })),
-        survivors: data.survivors.map((surv) => ({ ...surv })),
+        survivors: data.survivors.map((surv) => ({
+          ...surv,
+          homeX: surv.x,
+          homeY: surv.y,
+          highlighted: false,
+          winchProgress: 0
+        })),
         obstacles: data.obstacles.map((obs) => ({ ...obs }))
       };
 
-      resetMission();
+      resetMission(data.survivors.length);
       return this.scene;
     },
 
@@ -213,8 +242,10 @@
     ]
   };
 
-  function resetMission() {
+  function resetMission(totalSurvivors = 0) {
     mission.timer = 0;
+    mission.rescued = 0;
+    mission.totalSurvivors = totalSurvivors;
     mission.statusMessage = "";
   }
 
@@ -331,20 +362,20 @@
 
   function handleCanvasClick(x, y) {
     const buttons = uiButtons[stateManager.current];
-    if (!buttons) {
-      return;
-    }
-    for (const btn of buttons) {
-      if (isPointInRect(x, y, btn)) {
-        handleButtonAction(btn.id);
-        break;
+    if (buttons) {
+      for (const btn of buttons) {
+        if (isPointInRect(x, y, btn)) {
+          handleButtonAction(btn.id);
+          return true;
+        }
       }
     }
+    return false;
   }
 
   function updateInputActions() {
     const k = input.keys;
-    input.actions.thrustUp = k.has("KeyW") || k.has("ArrowUp") || input.mouse.down;
+    input.actions.thrustUp = k.has("KeyW") || k.has("ArrowUp") || input.mouse.downForThrust;
     input.actions.descend = k.has("KeyS") || k.has("ArrowDown");
     input.actions.moveLeft = k.has("KeyA") || k.has("ArrowLeft");
     input.actions.moveRight = k.has("KeyD") || k.has("ArrowRight");
@@ -360,6 +391,7 @@
     input.keys.clear();
     input.justPressed.clear();
     input.mouse.down = false;
+    input.mouse.downForThrust = false;
     input.mouse.justClicked = false;
     updateInputActions();
   }
@@ -373,6 +405,10 @@
       input.justPressed.add(e.code);
     }
     input.keys.add(e.code);
+
+    if (e.code === "KeyA" || e.code === "KeyD" || e.code === "ArrowLeft" || e.code === "ArrowRight") {
+      input.useMouseSteer = false;
+    }
 
     if (e.code === "F3" || e.code === "Backquote") {
       e.preventDefault();
@@ -455,7 +491,10 @@
     });
 
     window.addEventListener("mousemove", (e) => {
-      updateMouseFromEvent(e);
+      const pos = updateMouseFromEvent(e);
+      if (pos.inside) {
+        input.useMouseSteer = true;
+      }
     });
 
     canvas.addEventListener("mouseleave", () => {
@@ -471,13 +510,20 @@
           x: Math.round(pos.x),
           y: Math.round(pos.y)
         };
-        handleCanvasClick(pos.x, pos.y);
+
+        const clickedUi = handleCanvasClick(pos.x, pos.y);
+        if (!clickedUi && stateManager.is(GameState.PLAYING)) {
+          input.useMouseSteer = true;
+          const clickedSurvivor = tryClickExtractSurvivor(pos.x, pos.y);
+          input.mouse.downForThrust = !clickedSurvivor;
+        }
       }
     });
 
     window.addEventListener("mouseup", (e) => {
       if (e.button === 0) {
         input.mouse.down = false;
+        input.mouse.downForThrust = false;
       }
     });
 
@@ -534,8 +580,7 @@
   }
 
   function drawHelicopterSprite(heli, time) {
-    const bobOffset = heli.landed ? 0 : Math.sin(time * 3.2) * 3;
-    const drawY = heli.y + bobOffset;
+    const drawY = heli.y;
 
     ctx.save();
     ctx.translate(heli.x, drawY);
@@ -1079,6 +1124,255 @@
     ctx.restore();
   }
 
+  function getLandingSurfaces(scene) {
+    const surfaces = [
+      {
+        type: "base",
+        x: scene.rescueBase.x,
+        y: scene.rescueBase.y,
+        w: scene.rescueBase.w,
+        label: scene.rescueBase.label
+      }
+    ];
+    for (const pad of scene.landingPads) {
+      surfaces.push({
+        type: "pad",
+        x: pad.x,
+        y: pad.y,
+        w: pad.w,
+        label: pad.label
+      });
+    }
+    surfaces.push({
+      type: "ground",
+      x: 0,
+      y: scene.theme.groundY,
+      w: CANVAS_WIDTH,
+      label: "GROUND"
+    });
+    return surfaces;
+  }
+
+  function isSurvivorInWinchRange(heli, surv) {
+    if (surv.state !== "waiting") {
+      return false;
+    }
+    const dx = Math.abs(surv.x - heli.x);
+    const dy = Math.abs(surv.y - (heli.y + PHYSICS.SKID_OFFSET));
+    return dx <= PHYSICS.WINCH_RANGE_X && dy <= PHYSICS.WINCH_RANGE_Y;
+  }
+
+  function getActiveWinchSurvivor(scene) {
+    return scene.survivors.find((s) => s.state === "winching") || null;
+  }
+
+  function startWinch(scene, survivor) {
+    const heli = scene.helicopter;
+    if (!heli.landed || heli.aboard >= heli.capacity || getActiveWinchSurvivor(scene)) {
+      return false;
+    }
+    if (!isSurvivorInWinchRange(heli, survivor)) {
+      return false;
+    }
+    survivor.state = "winching";
+    survivor.winchProgress = 0;
+    return true;
+  }
+
+  function tryClickExtractSurvivor(clickX, clickY) {
+    const scene = levelManager.scene;
+    if (!scene || !scene.helicopter.landed) {
+      return false;
+    }
+    const heli = scene.helicopter;
+    if (heli.aboard >= heli.capacity || getActiveWinchSurvivor(scene)) {
+      return false;
+    }
+
+    for (const surv of scene.survivors) {
+      if (!isSurvivorInWinchRange(heli, surv)) {
+        continue;
+      }
+      // Generous click hit box around survivor body
+      const cx = surv.x;
+      const cy = surv.y - 14;
+      if (Math.abs(clickX - cx) <= 22 && Math.abs(clickY - cy) <= 26) {
+        return startWinch(scene, surv);
+      }
+    }
+    return false;
+  }
+
+  function updateWinchAndSurvivors(scene, dt) {
+    const heli = scene.helicopter;
+    const canBoard = heli.landed && heli.aboard < heli.capacity;
+    const winchingNow = getActiveWinchSurvivor(scene);
+
+    // Highlight extractable survivors while landed
+    for (const surv of scene.survivors) {
+      surv.highlighted = canBoard && !winchingNow && isSurvivorInWinchRange(heli, surv);
+    }
+
+    // Keyboard E winch while landed
+    if (canBoard && !winchingNow && input.justPressed.has("KeyE")) {
+      let nearest = null;
+      let bestDist = Infinity;
+      for (const surv of scene.survivors) {
+        if (!isSurvivorInWinchRange(heli, surv)) {
+          continue;
+        }
+        const dist = Math.hypot(surv.x - heli.x, surv.y - (heli.y + PHYSICS.SKID_OFFSET));
+        if (dist < bestDist) {
+          bestDist = dist;
+          nearest = surv;
+        }
+      }
+      if (nearest) {
+        startWinch(scene, nearest);
+      }
+    }
+
+    // Advance active winch extraction
+    for (const surv of scene.survivors) {
+      if (surv.state !== "winching") {
+        continue;
+      }
+      if (!heli.landed) {
+        // Took off before extraction finished: return survivor to pad
+        surv.state = "waiting";
+        surv.x = surv.homeX;
+        surv.y = surv.homeY;
+        surv.winchProgress = 0;
+        continue;
+      }
+
+      surv.winchProgress += dt / PHYSICS.WINCH_DURATION;
+      const t = clamp(surv.winchProgress, 0, 1);
+      surv.x = surv.homeX + (heli.x - surv.homeX) * t;
+      surv.y = surv.homeY + (heli.y + 12 - surv.homeY) * t;
+
+      if (surv.winchProgress >= 1) {
+        surv.state = "aboard";
+        surv.highlighted = false;
+        heli.aboard += 1;
+      }
+    }
+
+    // Offload aboard survivors when landed at Rescue Base
+    if (heli.landed && heli.landedSurface === "base" && heli.aboard > 0) {
+      for (const surv of scene.survivors) {
+        if (surv.state === "aboard") {
+          surv.state = "rescued";
+        }
+      }
+      mission.rescued += heli.aboard;
+      heli.aboard = 0;
+    }
+  }
+
+  function updateHelicopterFlight(scene, dt) {
+    const heli = scene.helicopter;
+    const thrustUp = input.actions.thrustUp;
+    const descend = input.actions.descend;
+    const moveLeft = input.actions.moveLeft;
+    const moveRight = input.actions.moveRight;
+
+    heli.thrusting = thrustUp;
+    heli.rotorAngle += dt * (thrustUp ? 36 : heli.landed ? 16 : 26);
+
+    // Take off from landed state on thrust
+    if (heli.landed) {
+      if (thrustUp) {
+        heli.landed = false;
+        heli.landedSurface = null;
+        heli.vy = -42;
+      } else {
+        heli.vx = 0;
+        heli.vy = 0;
+        heli.angle += (0 - heli.angle) * Math.min(1, 14 * dt);
+        return;
+      }
+    }
+
+    // Horizontal tilt target: keyboard overrides pointer lean
+    let targetAngle = 0;
+    if (moveLeft && !moveRight) {
+      targetAngle = -PHYSICS.MAX_TILT;
+    } else if (moveRight && !moveLeft) {
+      targetAngle = PHYSICS.MAX_TILT;
+    } else if (input.useMouseSteer && input.mouse.inside) {
+      const dx = input.mouse.x - heli.x;
+      const deadzone = 14;
+      if (Math.abs(dx) > deadzone) {
+        const effectiveDx = dx - Math.sign(dx) * deadzone;
+        targetAngle = clamp(effectiveDx / 150, -1, 1) * PHYSICS.MAX_TILT;
+      }
+    }
+
+    heli.angle += (targetAngle - heli.angle) * Math.min(1, 9 * dt);
+
+    // Vertical forces: thrust up vs gravity / gentle descent
+    let ay = PHYSICS.GRAVITY;
+    if (thrustUp) {
+      ay -= PHYSICS.THRUST_ACCEL * Math.cos(heli.angle);
+    } else if (descend) {
+      ay += PHYSICS.DESCEND_ACCEL;
+    }
+
+    // Horizontal acceleration from helicopter tilt + wind
+    const ax = Math.sin(heli.angle) * PHYSICS.HORIZONTAL_ACCEL * (thrustUp ? 1.15 : 0.85) + (scene.wind.x || 0);
+
+    heli.vx += ax * dt;
+    heli.vy += ay * dt;
+
+    // Air drag for responsive control and gentle descent on mouse release
+    const dragX = Math.exp(-PHYSICS.AIR_DRAG_X * dt);
+    const dragY = Math.exp(-PHYSICS.AIR_DRAG_Y * dt);
+    heli.vx *= dragX;
+    heli.vy *= dragY;
+
+    heli.vx = clamp(heli.vx, -PHYSICS.MAX_HORIZONTAL_SPEED, PHYSICS.MAX_HORIZONTAL_SPEED);
+    heli.vy = clamp(heli.vy, -PHYSICS.MAX_RISE_SPEED, PHYSICS.MAX_FALL_SPEED);
+
+    const prevBottom = heli.y + PHYSICS.SKID_OFFSET;
+    heli.x += heli.vx * dt;
+    heli.y += heli.vy * dt;
+
+    // Keep within screen boundaries
+    const minX = 34;
+    const maxX = CANVAS_WIDTH - 34;
+    const minY = 62;
+    if (heli.x < minX) {
+      heli.x = minX;
+      heli.vx = Math.max(0, heli.vx);
+    } else if (heli.x > maxX) {
+      heli.x = maxX;
+      heli.vx = Math.min(0, heli.vx);
+    }
+    if (heli.y < minY) {
+      heli.y = minY;
+      heli.vy = Math.max(0, heli.vy);
+    }
+
+    // Landing surface check (Rescue Base deck, Landing Pads, Ground)
+    const newBottom = heli.y + PHYSICS.SKID_OFFSET;
+    if (heli.vy >= 0) {
+      const surfaces = getLandingSurfaces(scene);
+      for (const surface of surfaces) {
+        const withinX = heli.x >= surface.x + 8 && heli.x <= surface.x + surface.w - 8;
+        if (withinX && prevBottom <= surface.y + 6 && newBottom >= surface.y) {
+          heli.y = surface.y - PHYSICS.SKID_OFFSET;
+          heli.lastLandingSpeed = Math.round(heli.vy);
+          heli.vy = 0;
+          heli.vx = 0;
+          heli.landed = true;
+          heli.landedSurface = surface.type;
+          break;
+        }
+      }
+    }
+  }
+
   function update(dt) {
     loopMetrics.totalTime += dt;
     stateManager.stateTime += dt;
@@ -1090,7 +1384,8 @@
       case GameState.PLAYING:
         mission.timer += dt;
         if (levelManager.scene) {
-          levelManager.scene.helicopter.rotorAngle += dt * 28;
+          updateHelicopterFlight(levelManager.scene, dt);
+          updateWinchAndSurvivors(levelManager.scene, dt);
         }
         break;
       case GameState.PAUSED:
@@ -1216,7 +1511,23 @@
     }
 
     for (const surv of scene.survivors) {
-      drawSurvivorSprite(surv, t);
+      if (surv.state === "waiting" || surv.state === "winching") {
+        drawSurvivorSprite(surv, t);
+      }
+    }
+
+    // Active winch cable
+    const winchingSurv = getActiveWinchSurvivor(scene);
+    if (winchingSurv) {
+      ctx.save();
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(scene.helicopter.x, scene.helicopter.y + 10);
+      ctx.lineTo(winchingSurv.x, winchingSurv.y - 24);
+      ctx.stroke();
+      ctx.restore();
     }
 
     drawHelicopterSprite(scene.helicopter, t);
@@ -1239,7 +1550,11 @@
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#f59e0b";
-    ctx.fillText(`TIMER: ${formatTime(mission.timer)}`, 480, 26);
+    ctx.fillText(
+      `ABOARD: ${scene.helicopter.aboard}/${scene.helicopter.capacity}  •  RESCUED: ${mission.rescued}/${mission.totalSurvivors}  •  ${formatTime(mission.timer)}`,
+      415,
+      26
+    );
 
     for (const btn of uiButtons.playing) {
       drawButton(btn);
@@ -1249,6 +1564,26 @@
     ctx.fillStyle = "#94a3b8";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText("1/2: Level  •  Esc: Pause  •  R: Restart", CANVAS_WIDTH - 16, 26);
+
+    // Contextual landed / winch prompt
+    const heli = scene.helicopter;
+    if (heli.landed) {
+      const anyExtractable = scene.survivors.some((s) => s.highlighted);
+      let prompt = "";
+      if (winchingSurv) {
+        prompt = "WINCHING SURVIVOR ABOARD...";
+      } else if (anyExtractable) {
+        prompt = "LANDED — Press E or Click a Survivor to Winch";
+      } else if (heli.aboard > 0 && heli.landedSurface !== "base") {
+        prompt = "Hold W / Up / Left Mouse to Lift Off — Return to Rescue Base";
+      }
+      if (prompt) {
+        ctx.textAlign = "center";
+        ctx.font = "bold 13px system-ui, sans-serif";
+        ctx.fillStyle = "#4ade80";
+        ctx.fillText(prompt, CANVAS_WIDTH / 2, 66);
+      }
+    }
     ctx.restore();
   }
 
